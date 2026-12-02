@@ -321,6 +321,13 @@ class CoreExceptionsUnitTest {
         assertThat(tested.getMessage()).isEqualTo("Row is gone");
     }
 
+    @Test
+    @DisplayName("UT OperationStatusMismatchException should be unchecked so a conditional write need not declare it")
+    void operationStatusMismatchException_shouldBeUncheckedSoConditionalWriteNeedNotDeclareIt() {
+        assertThat(RuntimeException.class)
+                .isAssignableFrom(OperationStatusMismatchException.class);
+    }
+
     @ParameterizedTest
     @ValueSource(classes = {
             IdempotentProcessingException.class,
