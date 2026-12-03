@@ -22,6 +22,7 @@ import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -115,6 +116,41 @@ class IdempifyHttpStartupComponentTest {
                 });
     }
 
+    @Test
+    @DisplayName("CT application when an intercepted handler asks for its header key as a UUID should start")
+    void application_whenInterceptedHandlerAsksForItsHeaderKeyAsUuid_shouldStart() {
+        contextRunner
+                .withBean(KeyedController.class, KeyedController::new)
+                .run(context -> assertThat(context).hasNotFailed());
+    }
+
+    @Test
+    @DisplayName("CT application when an intercepted handler asks for its key as a String should refuse to start naming the type")
+    void application_whenInterceptedHandlerAsksForItsKeyAsString_shouldRefuseToStartNamingType() {
+        contextRunner
+                .withBean(StringKeyedController.class, StringKeyedController::new)
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .isInstanceOf(IllegalStateException.class)
+                            .hasMessageContaining("must be a UUID, but was java.lang.String");
+                });
+    }
+
+    @Test
+    @DisplayName("CT application when a handler asks for the key but is not idempotent should refuse to start naming the endpoint")
+    void application_whenHandlerAsksForKeyButIsNotIdempotent_shouldRefuseToStartNamingEndpoint() {
+        contextRunner
+                .withBean(UnprotectedKeyedController.class, UnprotectedKeyedController::new)
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .isInstanceOf(IllegalStateException.class)
+                            .hasMessageContaining("UnprotectedKeyedController#refund")
+                            .hasMessageContaining("is not annotated with @Idempotent");
+                });
+    }
+
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
     static class WebMvcConfiguration { }
@@ -191,6 +227,35 @@ class IdempifyHttpStartupComponentTest {
         @PostMapping("/payments")
         public String pay() {
             return "paid";
+        }
+    }
+
+    @RestController
+    static class KeyedController {
+
+        @Idempotent
+        @PostMapping("/payments/keyed")
+        public String pay(@IdempotencyKey UUID idempotencyKey) {
+            return "paid";
+        }
+    }
+
+    @RestController
+    static class StringKeyedController {
+
+        @Idempotent
+        @PostMapping("/payments/string-keyed")
+        public String pay(@IdempotencyKey String idempotencyKey) {
+            return "paid";
+        }
+    }
+
+    @RestController
+    static class UnprotectedKeyedController {
+
+        @PostMapping("/refunds/keyed")
+        public String refund(@IdempotencyKey UUID idempotencyKey) {
+            return "refunded";
         }
     }
 

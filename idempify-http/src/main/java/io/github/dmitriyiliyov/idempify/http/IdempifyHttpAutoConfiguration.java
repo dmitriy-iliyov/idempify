@@ -18,7 +18,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.core.Ordered;
 import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import org.springframework.web.servlet.HandlerExceptionResolver;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.servlet.handler.MappedInterceptor;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
@@ -32,7 +34,7 @@ public class IdempifyHttpAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(HttpKeyExtractor.class)
-    public KeyExtractor idempifyHttpKeyExtractor() {
+    public HttpKeyExtractor idempifyHttpKeyExtractor() {
         return new HttpKeyExtractor();
     }
 
@@ -112,5 +114,28 @@ public class IdempifyHttpAutoConfiguration {
     @ConditionalOnMissingBean
     public IdempifyControllerAdvice idempifyControllerAdvice(Clock clock) {
         return new IdempifyControllerAdvice(clock);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public IdempotencyKeyArgumentResolver idempotencyKeyArgumentResolver(OperationMetadataResolver operationMetadataResolver,
+                                                                         HttpKeyExtractor keyExtractor) {
+        return new IdempotencyKeyArgumentResolver(operationMetadataResolver, keyExtractor);
+    }
+
+    @Bean
+    public WebMvcConfigurer idempifyArgumentResolverWebMvcConfigurer(IdempotencyKeyArgumentResolver argumentResolver) {
+        return new WebMvcConfigurer() {
+            @Override
+            public void addArgumentResolvers(List<HandlerMethodArgumentResolver> resolvers) {
+                resolvers.add(argumentResolver);
+            }
+        };
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public IdempotencyKeyCheck idempotencyKeyCheck(List<RequestMappingHandlerMapping> handlerMappings) {
+        return new IdempotencyKeyCheck(handlerMappings);
     }
 }

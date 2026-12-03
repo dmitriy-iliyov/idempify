@@ -88,6 +88,7 @@ class IdempifyHttpComponentTest {
      * that names no ttl of its own, the way resolved metadata does.
      */
     private static final Duration OPERATION_TTL = Duration.ofHours(24);
+    private static final String OWN_HEADER_NAME = "X-Payment-Key";
     private static final String SWALLOWED_AFTER_COMMIT_PATH = "/payments/swallowed-after-commit";
 
     private AnnotationConfigWebApplicationContext context;
@@ -205,6 +206,22 @@ class IdempifyHttpComponentTest {
         // when
         mockMvc.perform(post("/payments")
                         .header(HEADER_NAME, "not-a-uuid")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(BODY))
+                .andExpect(status().isCreated());
+
+        // then
+        assertThat(controller.payCalls).isEqualTo(1);
+        assertThat(responseManager.storage).isEmpty();
+    }
+
+    @Test
+    @DisplayName("CT request when the idempotency key header comes twice should be left to the aspect and not recorded")
+    void request_whenIdempotencyKeyHeaderComesTwice_shouldBeLeftToAspectAndNotRecorded() throws Exception {
+        // when
+        mockMvc.perform(post("/payments")
+                        .header(HEADER_NAME, KEY.toString())
+                        .header(HEADER_NAME, UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(BODY))
                 .andExpect(status().isCreated());
@@ -440,6 +457,75 @@ class IdempifyHttpComponentTest {
     }
 
     @Test
+    @DisplayName("CT request when the handler asks for the idempotency key should hand it the key the response is recorded under")
+    void request_whenHandlerAsksForIdempotencyKey_shouldHandItKeyResponseIsRecordedUnder() throws Exception {
+        // when
+        mockMvc.perform(post("/payments/keyed").header(HEADER_NAME, KEY.toString()))
+                .andExpect(status().isOk());
+
+        // then
+        assertThat(controller.lastIdempotencyKey).isEqualTo(KEY);
+        assertThat(responseManager.storage).containsOnlyKeys(KEY);
+    }
+
+    @Test
+    @DisplayName("CT request when the call site names its own header should hand the handler the key from that header")
+    void request_whenCallSiteNamesItsOwnHeader_shouldHandHandlerKeyFromThatHeader() throws Exception {
+        // when
+        mockMvc.perform(post("/payments/keyed-by-own-header")
+                        .header(OWN_HEADER_NAME, KEY.toString())
+                        .header(HEADER_NAME, UUID.randomUUID().toString()))
+                .andExpect(status().isOk());
+
+        // then
+        assertThat(controller.lastIdempotencyKey).isEqualTo(KEY);
+    }
+
+    @Test
+    @DisplayName("CT request when the handler asks for the idempotency key and none is sent should be answered as a problem")
+    void request_whenHandlerAsksForIdempotencyKeyAndNoneIsSent_shouldBeAnsweredAsProblem() throws Exception {
+        // when / then
+        mockMvc.perform(post("/payments/keyed"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.type").value(ProblemTypes.INVALID_IDEMPOTENCY_KEY.toString()));
+
+        assertThat(controller.keyedCalls).isZero();
+    }
+
+    @Test
+    @DisplayName("CT request when the handler asks for the idempotency key and two are sent should be answered as a problem")
+    void request_whenHandlerAsksForIdempotencyKeyAndTwoAreSent_shouldBeAnsweredAsProblem() throws Exception {
+        // when / then
+        mockMvc.perform(post("/payments/keyed")
+                        .header(HEADER_NAME, KEY.toString())
+                        .header(HEADER_NAME, UUID.randomUUID().toString()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.type").value(ProblemTypes.INVALID_IDEMPOTENCY_KEY.toString()));
+
+        assertThat(controller.keyedCalls).isZero();
+    }
+
+    @Test
+    @DisplayName("CT application when the handler asks for a header key but takes it from an expression should refuse to start")
+    void application_whenHandlerAsksForHeaderKeyButTakesItFromExpression_shouldRefuseToStart() {
+        // given
+        try (AnnotationConfigWebApplicationContext misconfigured = new AnnotationConfigWebApplicationContext()) {
+            misconfigured.setServletContext(new MockServletContext());
+            misconfigured.register(
+                    WebMvcConfiguration.class,
+                    CoreConfiguration.class,
+                    IdempifyHttpAutoConfiguration.class,
+                    ExpressionKeyedController.class
+            );
+
+            // when / then
+            assertThatThrownBy(misconfigured::refresh)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("comes from the expression '#id', not from a header");
+        }
+    }
+
+    @Test
     @DisplayName("CT context when the module is auto-configured should put the response filter in front of the servlet")
     void context_whenModuleIsAutoConfigured_shouldPutResponseFilterInFrontOfServlet() {
         assertThat(operationResponseFilter()).isInstanceOf(OperationResponseFilter.class);
@@ -537,6 +623,8 @@ class IdempifyHttpComponentTest {
         int rejectedCalls;
         int conflictingCalls;
         int expressionKeyedCalls;
+        int keyedCalls;
+        UUID lastIdempotencyKey;
         String lastPayBody;
         RequestContext lastRefundContext;
 
@@ -664,11 +752,37 @@ class IdempifyHttpComponentTest {
             throw new IdempotencyKeyException("HTTP header %s is null or empty".formatted(HEADER_NAME));
         }
 
+        @Idempotent(headerName = HEADER_NAME)
+        @PostMapping("/payments/keyed")
+        public String keyed(@IdempotencyKey UUID idempotencyKey) {
+            keyedCalls++;
+            lastIdempotencyKey = idempotencyKey;
+            return "paid";
+        }
+
+        @Idempotent(headerName = OWN_HEADER_NAME)
+        @PostMapping("/payments/keyed-by-own-header")
+        public String keyedByOwnHeader(@IdempotencyKey UUID idempotencyKey) {
+            keyedCalls++;
+            lastIdempotencyKey = idempotencyKey;
+            return "paid";
+        }
+
         @PostMapping("/refunds")
         public String refund() {
             refundCalls++;
             lastRefundContext = contextProvider.getObject().getContext();
             return "refunded";
+        }
+    }
+
+    @RestController
+    static class ExpressionKeyedController {
+
+        @Idempotent(idempotencyKey = "#id")
+        @PostMapping("/invoices/{id}")
+        public String pay(@PathVariable String id, @IdempotencyKey UUID idempotencyKey) {
+            return "paid:" + id;
         }
     }
 

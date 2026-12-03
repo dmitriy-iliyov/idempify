@@ -36,14 +36,18 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.servlet.handler.MappedInterceptor;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import org.springframework.web.util.ServletRequestPathUtils;
 
 import java.time.Clock;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -79,6 +83,10 @@ class IdempifyHttpAutoConfigurationIntegrationTest {
             assertThat(context).hasSingleBean(HttpAttributesOperationStateChannel.class);
 
             assertThat(context).hasSingleBean(IdempifyControllerAdvice.class);
+
+            assertThat(context).hasSingleBean(IdempotencyKeyArgumentResolver.class);
+
+            assertThat(context).hasSingleBean(IdempotencyKeyCheck.class);
         });
     }
 
@@ -293,6 +301,42 @@ class IdempifyHttpAutoConfigurationIntegrationTest {
     }
 
     @Test
+    @DisplayName("IT context when existing IdempotencyKeyArgumentResolver bean should hand that one to Spring MVC")
+    void context_whenExistingIdempotencyKeyArgumentResolverBean_shouldHandThatOneToSpringMvc() {
+        IdempotencyKeyArgumentResolver existing = new IdempotencyKeyArgumentResolver(
+                mock(OperationMetadataResolver.class),
+                mock(KeyExtractor.class)
+        );
+        webMvcContextRunner()
+                .withBean("applicationArgumentResolver", IdempotencyKeyArgumentResolver.class, () -> existing)
+                .run(context -> {
+                    assertThat(context).hasSingleBean(IdempotencyKeyArgumentResolver.class);
+                    assertThat(customArgumentResolvers(context)).containsExactly(existing);
+                });
+    }
+
+    @Test
+    @DisplayName("IT context when the application declares its own WebMvcConfigurer should still hand the argument resolver to Spring MVC")
+    void context_whenApplicationDeclaresOwnWebMvcConfigurer_shouldStillHandArgumentResolverToSpringMvc() {
+        webMvcContextRunner()
+                .withBean("applicationWebMvcConfigurer", WebMvcConfigurer.class, () -> new WebMvcConfigurer() { })
+                .run(context -> assertThat(customArgumentResolvers(context))
+                        .containsExactly(context.getBean(IdempotencyKeyArgumentResolver.class)));
+    }
+
+    @Test
+    @DisplayName("IT context when existing IdempotencyKeyCheck bean should not register the default one")
+    void context_whenExistingIdempotencyKeyCheckBean_shouldNotRegisterDefaultOne() {
+        IdempotencyKeyCheck existing = new IdempotencyKeyCheck(List.of(mock(RequestMappingHandlerMapping.class)));
+        contextRunner
+                .withBean("applicationIdempotencyKeyCheck", IdempotencyKeyCheck.class, () -> existing)
+                .run(context -> {
+                    assertThat(context).hasSingleBean(IdempotencyKeyCheck.class);
+                    assertThat(context.getBean(IdempotencyKeyCheck.class)).isSameAs(existing);
+                });
+    }
+
+    @Test
     @DisplayName("IT context when no existing response filter should register it last for every request")
     void context_whenNoExistingResponseFilter_shouldRegisterItLastForEveryRequest() {
         contextRunner.run(context -> {
@@ -432,6 +476,10 @@ class IdempifyHttpAutoConfigurationIntegrationTest {
                 .withBean(FingerprintMatcher.class, () -> mock(FingerprintMatcher.class))
                 .withBean(ObjectMapper.class, ObjectMapper::new)
                 .withBean(Clock.class, Clock::systemUTC);
+    }
+
+    private static List<HandlerMethodArgumentResolver> customArgumentResolvers(AssertableWebApplicationContext context) {
+        return context.getBean(RequestMappingHandlerAdapter.class).getCustomArgumentResolvers();
     }
 
     private static Filter filterOf(AssertableWebApplicationContext context) {

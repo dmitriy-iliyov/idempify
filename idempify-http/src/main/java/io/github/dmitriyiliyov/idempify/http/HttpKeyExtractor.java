@@ -1,6 +1,7 @@
 package io.github.dmitriyiliyov.idempify.http;
 
 import io.github.dmitriyiliyov.idempify.core.IdempotencyKeyException;
+import io.github.dmitriyiliyov.idempify.core.StringUtils;
 import io.github.dmitriyiliyov.idempify.core.UuidUtils;
 import io.github.dmitriyiliyov.idempify.core.request.KeyExtractor;
 import io.github.dmitriyiliyov.idempify.core.request.RequestContext;
@@ -12,9 +13,12 @@ public class HttpKeyExtractor implements KeyExtractor {
 
     @Override
     public UUID extract(String headerName, RequestContext context) {
-        String rawIdempotencyKey = context.getHeader(headerName);
+        if (StringUtils.isBlank(headerName)) {
+            throw new IdempotencyKeyException("HTTP header name is null or blank, request context: %s".formatted(context));
+        }
 
-        if (rawIdempotencyKey == null || rawIdempotencyKey.isBlank()) {
+        String rawIdempotencyKey = context.getHeader(headerName);
+        if (StringUtils.isBlank(rawIdempotencyKey)) {
             throw new IdempotencyKeyException("HTTP header %s is null or empty".formatted(headerName));
         }
 
@@ -24,7 +28,6 @@ public class HttpKeyExtractor implements KeyExtractor {
                     "HTTP header %s value '%s' is not a valid UUID".formatted(headerName, rawIdempotencyKey)
             );
         }
-
         return idempotencyKey;
     }
 

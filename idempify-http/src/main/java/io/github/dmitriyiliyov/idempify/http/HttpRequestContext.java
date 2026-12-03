@@ -1,5 +1,6 @@
 package io.github.dmitriyiliyov.idempify.http;
 
+import io.github.dmitriyiliyov.idempify.core.IdempotencyKeyException;
 import io.github.dmitriyiliyov.idempify.core.request.RequestContext;
 import io.github.dmitriyiliyov.idempify.core.request.RequestType;
 import jakarta.servlet.http.HttpServletRequest;
@@ -10,6 +11,7 @@ import org.springframework.http.server.RequestPath;
 import org.springframework.web.util.ServletRequestPathUtils;
 
 import java.io.IOException;
+import java.util.Enumeration;
 
 public class HttpRequestContext implements RequestContext {
 
@@ -27,7 +29,15 @@ public class HttpRequestContext implements RequestContext {
 
     @Override
     public String getHeader(String name) {
-        return request.getHeader(name);
+        Enumeration<String> headers = request.getHeaders(name);
+        if (headers == null || !headers.hasMoreElements()) {
+            return null;
+        }
+        String header = headers.nextElement();
+        if (headers.hasMoreElements()) {
+            throw new IdempotencyKeyException("Detected more than one '%s' header".formatted(name));
+        }
+        return header;
     }
 
     @Override

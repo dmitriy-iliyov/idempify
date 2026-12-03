@@ -1,5 +1,7 @@
 package io.github.dmitriyiliyov.idempify.core.request;
 
+import io.github.dmitriyiliyov.idempify.core.IdempotencyKeyException;
+
 /**
  * The incoming request, reduced to the four things idempotency needs: where the key is carried, and what the
  * fingerprint is computed over - path, method and body.
@@ -15,7 +17,11 @@ public interface RequestContext {
     RequestType getRequestType();
 
     /**
-     * Returns the value carried under this name, or {@code null} if the request carries none.
+     * Returns the single value carried under this name, or {@code null} if the request carries none. A name
+     * carried more than once is refused rather than resolved to one of its values: which one the client meant
+     * cannot be told, and a guess would run the operation under a key the client may not have sent.
+     *
+     * @throws IdempotencyKeyException if the request carries more than one value under this name
      */
     String getHeader(String name);
 

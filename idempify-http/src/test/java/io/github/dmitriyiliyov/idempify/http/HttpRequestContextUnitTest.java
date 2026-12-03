@@ -1,5 +1,6 @@
 package io.github.dmitriyiliyov.idempify.http;
 
+import io.github.dmitriyiliyov.idempify.core.IdempotencyKeyException;
 import io.github.dmitriyiliyov.idempify.core.config.IdempifyDefaults;
 import io.github.dmitriyiliyov.idempify.core.request.RequestType;
 import jakarta.servlet.http.HttpServletRequest;
@@ -63,6 +64,51 @@ class HttpRequestContextUnitTest {
 
         // then
         assertThat(result).isNull();
+    }
+
+    @Test
+    @DisplayName("UT getHeader() when the container hides the headers should return null")
+    void getHeader_whenContainerHidesHeaders_shouldReturnNull() {
+        // given
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getHeaders(IdempifyDefaults.HEADER_NAME)).thenReturn(null);
+        HttpRequestContext tested = new HttpRequestContext(request);
+
+        // when
+        String result = tested.getHeader(IdempifyDefaults.HEADER_NAME);
+
+        // then
+        assertThat(result).isNull();
+    }
+
+    @Test
+    @DisplayName("UT getHeader() when the header comes twice should throw IdempotencyKeyException naming it")
+    void getHeader_whenHeaderComesTwice_shouldThrowIdempotencyKeyExceptionNamingIt() {
+        // given
+        MockHttpServletRequest request = request();
+        request.addHeader(IdempifyDefaults.HEADER_NAME, UUID.randomUUID().toString());
+        request.addHeader(IdempifyDefaults.HEADER_NAME, UUID.randomUUID().toString());
+        HttpRequestContext tested = new HttpRequestContext(request);
+
+        // when / then
+        assertThatThrownBy(() -> tested.getHeader(IdempifyDefaults.HEADER_NAME))
+                .isInstanceOf(IdempotencyKeyException.class)
+                .hasMessageContaining(IdempifyDefaults.HEADER_NAME);
+    }
+
+    @Test
+    @DisplayName("UT getHeader() when the header comes twice with the same value should still throw IdempotencyKeyException")
+    void getHeader_whenHeaderComesTwiceWithSameValue_shouldStillThrowIdempotencyKeyException() {
+        // given
+        String key = UUID.randomUUID().toString();
+        MockHttpServletRequest request = request();
+        request.addHeader(IdempifyDefaults.HEADER_NAME, key);
+        request.addHeader(IdempifyDefaults.HEADER_NAME, key);
+        HttpRequestContext tested = new HttpRequestContext(request);
+
+        // when / then
+        assertThatThrownBy(() -> tested.getHeader(IdempifyDefaults.HEADER_NAME))
+                .isInstanceOf(IdempotencyKeyException.class);
     }
 
     @Test
