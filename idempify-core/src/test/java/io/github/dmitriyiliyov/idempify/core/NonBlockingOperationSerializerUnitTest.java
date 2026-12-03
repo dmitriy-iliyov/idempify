@@ -103,6 +103,35 @@ class NonBlockingOperationSerializerUnitTest {
         verifyNoInteractions(resultSerializer, responseSerializer);
     }
 
+    @Test
+    @DisplayName("UT serialize() when the operation ended exceptionally should name the exception class in the row")
+    void serialize_whenOperationEndedExceptionally_shouldNameExceptionClassInRow() {
+        // given
+        IllegalArgumentException failure = new IllegalArgumentException("card declined");
+        NonBlockingOperation operation = new NonBlockingOperation(
+                KEY,
+                OperationStatus.EXCEPTIONALLY_PROCESSED,
+                true,
+                failure,
+                ResultType.ofClass(String.class),
+                null,
+                "fingerprint",
+                REMAINING_MILLIS,
+                NOW,
+                LOCK_TOKEN,
+                REMAINING_LOCK_MILLIS
+        );
+        when(resultSerializer.serialize(failure)).thenReturn("card declined");
+
+        // when
+        RawNonBlockingOperation result = tested().serialize(operation);
+
+        // then
+        assertThat(result.status()).isEqualTo(OperationStatus.EXCEPTIONALLY_PROCESSED);
+        assertThat(result.exceptionClassName()).isEqualTo(IllegalArgumentException.class.getName());
+        assertThat(result.result()).isEqualTo("card declined");
+    }
+
     private NonBlockingOperationSerializer tested() {
         return new NonBlockingOperationSerializer(resultSerializer, responseSerializer);
     }
