@@ -59,7 +59,7 @@ public abstract class AbstractNonBlockingIdempotentProcessor implements TypeAwar
     }
 
     /**
-     * Claims the key. A failure to do so is logged and rethrown as {@link OperationLockFailedException}; a
+     * Claims the key. A failure to do so is rethrown as {@link OperationLockFailedException}; a
      * {@link FingerprintException} - the call carries no usable fingerprint, so nothing was claimed - and an
      * {@link Error} pass through untouched.
      */
@@ -69,7 +69,6 @@ public abstract class AbstractNonBlockingIdempotentProcessor implements TypeAwar
         } catch (FingerprintException fe) {
             throw fe;
         } catch (Exception e) {
-            log.error("Error when claiming operation (idempotencyKey={})", context.getIdempotencyKey(), e);
             throw new OperationLockFailedException(context.getIdempotencyKey(), e);
         }
     }
@@ -88,7 +87,6 @@ public abstract class AbstractNonBlockingIdempotentProcessor implements TypeAwar
         } catch (IdempotentProcessingException | ConflictException | FingerprintException e) {
             throw e;
         } catch (Exception e) {
-            log.error("Error when fetching and validating operation (idempotencyKey={})", context.getIdempotencyKey(), e);
             throw new EarlyFailureException(context.getIdempotencyKey(), e);
         }
     }
@@ -122,12 +120,11 @@ public abstract class AbstractNonBlockingIdempotentProcessor implements TypeAwar
                                            OperationMetadata metadata,
                                            UUID lockToken,
                                            IdempotentProcessorUtils.CallProgress progress) {
-        List<Class<? extends Throwable>> recordForList = metadata.getResponseConfig().getRecordFor();
         try {
+            List<Class<? extends Throwable>> recordForList = metadata.getResponseConfig().getRecordFor();
             boolean isFailureRecorded;
             FailureType libraryFailureType = IdempotentProcessorUtils.libraryFailureTypeOf(t);
             if (libraryFailureType != null) {
-                log.debug("Operation (idempotencyKey={}) failed for a reason of its call: {}", context.getIdempotencyKey(), libraryFailureType);
                 isFailureRecorded = false;
                 releaseKey(context, lockToken, progress);
             } else {
@@ -143,7 +140,6 @@ public abstract class AbstractNonBlockingIdempotentProcessor implements TypeAwar
             }
             return isFailureRecorded;
         } catch (Exception e) {
-            log.error("Error when releasing or recording a failed operation (idempotencyKey={})", context.getIdempotencyKey(), e);
             throw new FailureNotRecordedException(context.getIdempotencyKey(), e, t);
         }
     }
@@ -176,7 +172,7 @@ public abstract class AbstractNonBlockingIdempotentProcessor implements TypeAwar
     protected boolean isReplayedFailure(NonBlockingOperationDetail detail, Throwable t) {
         return detail != null
                 && OperationStatus.EXCEPTIONALLY_PROCESSED.equals(detail.getStatus())
-                && detail.getResult().equals(t);
+                && detail.getResult() == t;
     }
 
     /**

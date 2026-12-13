@@ -428,6 +428,69 @@ class ExternalNonBlockingIdempotentProcessorUnitTest {
         verify(eventListener, never()).onFailure(any());
     }
 
+    @Test
+    @DisplayName("UT process() when the key kept a failure but its record holds none should fail as before the operation ran and run nothing")
+    void process_whenKeyKeptFailureButItsRecordHoldsNone_shouldFailAsBeforeRunAndRunNothing() {
+        // given
+        RecordingCallback callback = new RecordingCallback();
+        OperationContext context = context(callback);
+        OperationMetadata metadata = metadata(List.of());
+        givenClaimed(context, metadata, detail(OperationStatus.EXCEPTIONALLY_PROCESSED, false, null));
+
+        // when / then
+        assertThatThrownBy(() -> tested.process(context, metadata))
+                .isExactlyInstanceOf(EarlyFailureException.class)
+                .hasMessageContaining(KEY.toString());
+        assertThat(callback.calls).isZero();
+        verify(manager, never()).rollback(any(), any());
+        verify(manager, never()).completeExceptionally(any(), any(), any(), any());
+        verify(manager).unlock(KEY, LOCK_TOKEN);
+    }
+
+    @Test
+    @DisplayName("UT process() when the key kept a failure but its record holds no throwable should fail as before the operation ran and run nothing")
+    void process_whenKeyKeptFailureButItsRecordHoldsNoThrowable_shouldFailAsBeforeRunAndRunNothing() {
+        // given
+        RecordingCallback callback = new RecordingCallback();
+        OperationContext context = context(callback);
+        OperationMetadata metadata = metadata(List.of());
+        givenClaimed(context, metadata, detail(OperationStatus.EXCEPTIONALLY_PROCESSED, false, "declined"));
+
+        // when / then
+        assertThatThrownBy(() -> tested.process(context, metadata))
+                .isExactlyInstanceOf(EarlyFailureException.class)
+                .hasMessageContaining(KEY.toString());
+        assertThat(callback.calls).isZero();
+        verify(manager, never()).rollback(any(), any());
+        verify(manager, never()).completeExceptionally(any(), any(), any(), any());
+        verify(manager).unlock(KEY, LOCK_TOKEN);
+    }
+
+    @Test
+    @DisplayName("UT process() when recordFor cannot be read after the operation failed should say the failure was not recorded and keep the claim")
+    void process_whenRecordForCannotBeReadAfterOperationFailed_shouldSayFailureWasNotRecordedAndKeepClaim() {
+        // given
+        IllegalStateException businessFailure = new IllegalStateException("card declined");
+        OperationContext context = context(() -> {
+            throw businessFailure;
+        });
+        OperationMetadata metadata = TestOperationMetadata.builder()
+                .processorType(ProcessorType.EXTERNAL_NON_BLOCKING)
+                .ttl(TTL)
+                .responseCacheConfig(null)
+                .build();
+        givenClaimed(context, metadata, detail(OperationStatus.IN_PROCESS, true, null));
+
+        // when / then
+        assertThatThrownBy(() -> tested.process(context, metadata))
+                .isExactlyInstanceOf(FailureNotRecordedException.class)
+                .hasMessageContaining(KEY.toString())
+                .satisfies(thrown -> assertThat(thrown.getSuppressed()).containsExactly(businessFailure));
+        verify(manager, never()).rollback(any(), any());
+        verify(manager, never()).completeExceptionally(any(), any(), any(), any());
+        verify(manager, never()).unlock(any(), any());
+    }
+
     private void givenClaimed(OperationContext context, OperationMetadata metadata, NonBlockingOperationDetail detail) {
         LockDetail acquired = new DefaultNonBlockingOperationManager.DefaultLockDetail(true, LOCK_TOKEN);
         when(manager.tryLock(context, metadata)).thenReturn(acquired);

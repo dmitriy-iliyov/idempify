@@ -90,16 +90,13 @@ public class TransactionalBlockingIdempotentProcessor implements TypeAwareIdempo
             return operationDetail.getResult();
         } catch (BusinessOperationFailureHolder bofh) {
             Throwable t = bofh.getCause();
-            log.debug("Operation (idempotencyKey={}) ended exceptionally", context.getIdempotencyKey(), t);
             if (libraryFailureTypeOf(t) == null) {
                 eventListener.onBusinessFailure();
             }
             throw t;
         } catch (IdempotentProcessingException | ConflictException | FingerprintException e) {
-            log.error("Error when idempotently processing operation (idempotencyKey={})", context.getIdempotencyKey(), e);
             throw e;
         } catch (Exception e) {
-            log.error("Error when idempotently processing operation (idempotencyKey={})", context.getIdempotencyKey(), e);
             throw progress.isOperationStarted()
                     ? new ResultNotRecordedException(context.getIdempotencyKey(), e)
                     : new EarlyFailureException(context.getIdempotencyKey(), e);

@@ -331,7 +331,7 @@ class IdempifyCoreComponentTest {
 
         // when / then
         assertThatThrownBy(() -> call(KEY, request("body"), metadata, operation))
-                .isInstanceOf(IllegalStateException.class)
+                .isInstanceOf(EarlyFailureException.class)
                 .hasMessageContaining("no processor found");
 
         assertThat(operation.calls).isZero();

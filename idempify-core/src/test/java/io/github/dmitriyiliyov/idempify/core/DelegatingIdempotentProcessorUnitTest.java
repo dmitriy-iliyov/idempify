@@ -65,15 +65,15 @@ class DelegatingIdempotentProcessorUnitTest {
     }
 
     @Test
-    @DisplayName("UT process() when no processor serves the named type should throw IllegalStateException naming the key")
-    void process_whenNoProcessorServesNamedType_shouldThrowIllegalStateExceptionNamingKey() {
+    @DisplayName("UT process() when no processor serves the named type should throw EarlyFailureException naming the key")
+    void process_whenNoProcessorServesNamedType_shouldThrowEarlyFailureExceptionNamingKey() {
         // given
         DelegatingIdempotentProcessor tested = new DelegatingIdempotentProcessor(
                 List.of(new RecordingProcessor(ProcessorType.TRANSACTIONAL_BLOCKING, "from-blocking")));
 
         // when / then
         assertThatThrownBy(() -> tested.process(context(), metadata(ProcessorType.TRANSACTIONAL_NON_BLOCKING)))
-                .isInstanceOf(IllegalStateException.class)
+                .isInstanceOf(EarlyFailureException.class)
                 .hasMessageContaining("no processor found")
                 .hasMessageContaining(KEY.toString());
     }

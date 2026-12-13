@@ -1,8 +1,5 @@
 package io.github.dmitriyiliyov.idempify.core;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
 /**
  * Runs {@link ProcessorType#EXTERNAL_NON_BLOCKING}: the business method runs outside any transaction of the
  * library, so its effect stays whatever happens to the record, and the outcome is written after it returns -
@@ -15,8 +12,6 @@ import org.slf4j.LoggerFactory;
  * A call already inside a transaction is refused before anything is claimed.
  */
 public class ExternalNonBlockingIdempotentProcessor extends AbstractNonBlockingIdempotentProcessor {
-
-    private static final Logger log = LoggerFactory.getLogger(ExternalNonBlockingIdempotentProcessor.class);
 
     public ExternalNonBlockingIdempotentProcessor(NonBlockingOperationManager manager,
                                                   OperationStateChannel stateChannel,
@@ -31,6 +26,7 @@ public class ExternalNonBlockingIdempotentProcessor extends AbstractNonBlockingI
         NonBlockingOperationDetail detail = null;
         boolean shouldRecordResponse = true;
         boolean shouldUnlock = true;
+        boolean wasOperationExceptionally = false;
 
         LockDetail lockDetail = tryLock(context, metadata);
         IdempotentProcessorUtils.CallProgress progress = new IdempotentProcessorUtils.CallProgress();
@@ -39,11 +35,11 @@ public class ExternalNonBlockingIdempotentProcessor extends AbstractNonBlockingI
 
             if (OperationStatus.IN_PROCESS.equals(detail.getStatus())) {
                 Object result;
-
+                progress.markOperationStarted();
                 try {
                     result = context.getCallback().call();
                 } catch (Throwable t) {
-                    log.debug("Operation (idempotencyKey={}) ended exceptionally", context.getIdempotencyKey(), t);
+                    wasOperationExceptionally = true;
                     try {
                         shouldRecordResponse = guardBusinessFailure(
                                 t, context, metadata, lockDetail.getLockToken(), progress
@@ -76,10 +72,12 @@ public class ExternalNonBlockingIdempotentProcessor extends AbstractNonBlockingI
 
             return detail.getResult();
         } catch (Throwable t) {
-            if (!isReplayedFailure(detail, t)) {
-                log.error("Error when idempotently processing operation (idempotencyKey={})", context.getIdempotencyKey(), t);
+            if (wasOperationExceptionally || t instanceof IdempifyException || t instanceof Error || isReplayedFailure(detail, t)) {
+                throw t;
             }
-            throw t;
+            throw progress.isOperationStarted()
+                    ? new ResultNotRecordedException(context.getIdempotencyKey(), t)
+                    : new EarlyFailureException(context.getIdempotencyKey(), t);
         } finally {
             publishState(detail, shouldRecordResponse);
             if (lockDetail.isAcquired() && shouldUnlock) {

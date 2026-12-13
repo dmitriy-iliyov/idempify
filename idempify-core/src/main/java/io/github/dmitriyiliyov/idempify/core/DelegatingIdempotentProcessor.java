@@ -35,7 +35,7 @@ public class DelegatingIdempotentProcessor implements IdempotentProcessor {
     public Object process(OperationContext context, OperationMetadata metadata) throws Throwable {
         IdempotentProcessor processor = processors.get(metadata.getProcessorType());
         if (processor == null) {
-            throw new IllegalStateException(
+            throw new EarlyFailureException(
                     "no processor found for operation (idempotencyKey=%s) with '%s' processorType"
                             .formatted(context.getIdempotencyKey(), metadata.getProcessorType())
             );

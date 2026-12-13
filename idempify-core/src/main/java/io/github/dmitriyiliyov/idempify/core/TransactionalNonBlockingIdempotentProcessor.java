@@ -1,7 +1,5 @@
 package io.github.dmitriyiliyov.idempify.core;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.Objects;
@@ -26,7 +24,6 @@ import static io.github.dmitriyiliyov.idempify.core.IdempotentProcessorUtils.val
  */
 public class TransactionalNonBlockingIdempotentProcessor extends AbstractNonBlockingIdempotentProcessor {
 
-    private static final Logger log = LoggerFactory.getLogger(TransactionalNonBlockingIdempotentProcessor.class);
     private final TransactionTemplate transactionTemplate;
 
     public TransactionalNonBlockingIdempotentProcessor(NonBlockingOperationManager manager,
@@ -47,6 +44,7 @@ public class TransactionalNonBlockingIdempotentProcessor extends AbstractNonBloc
 
         LockDetail lockDetail = tryLock(context, metadata);
         CallProgress progress = new CallProgress();
+        boolean wasOperationExceptionally = false;
         try {
             detail = fetchAndValidate(context, metadata, lockDetail);
 
@@ -66,6 +64,7 @@ public class TransactionalNonBlockingIdempotentProcessor extends AbstractNonBloc
                 }
 
                 if (processResult.exception() != null) {
+                    wasOperationExceptionally = true;
                     shouldRecordResponse = false;
                     shouldRecordResponse = guardBusinessFailure(
                             processResult.exception(), context, metadata, lockDetail.getLockToken(), progress
@@ -84,10 +83,12 @@ public class TransactionalNonBlockingIdempotentProcessor extends AbstractNonBloc
 
             return detail.getResult();
         } catch (Throwable t) {
-            if (!isReplayedFailure(detail, t)) {
-                log.error("Error when idempotently processing operation (idempotencyKey={})", context.getIdempotencyKey(), t);
+            if (wasOperationExceptionally || t instanceof IdempifyException || t instanceof Error || isReplayedFailure(detail, t)) {
+                throw t;
             }
-            throw t;
+            throw progress.isOperationStarted()
+                    ? new ResultNotRecordedException(context.getIdempotencyKey(), t)
+                    : new EarlyFailureException(context.getIdempotencyKey(), t);
         } finally {
             publishState(detail, shouldRecordResponse);
             if (lockDetail.isAcquired()) {
@@ -116,7 +117,6 @@ public class TransactionalNonBlockingIdempotentProcessor extends AbstractNonBloc
             } catch (Throwable t) {
                 status.setRollbackOnly();
                 exception = t;
-                log.debug("Operation (idempotencyKey={}) ended exceptionally", context.getIdempotencyKey(), exception);
             }
 
             if (exception == null) {

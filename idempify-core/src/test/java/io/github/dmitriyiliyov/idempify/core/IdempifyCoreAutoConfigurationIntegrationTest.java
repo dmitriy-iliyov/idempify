@@ -114,7 +114,8 @@ class IdempifyCoreAutoConfigurationIntegrationTest {
             assertThat(context).hasSingleBean(ExternalNonBlockingIdempotentProcessor.class);
 
             assertThat(context).hasSingleBean(DelegatingKeyExtractor.class);
-            assertThat(context).hasSingleBean(FailureObservingIdempotentProcessorDecorator.class);
+            assertThat(context).hasSingleBean(DelegatingIdempotentProcessor.class);
+            assertThat(context).hasSingleBean(LoggingIdempotentProcessorDecorator.class);
 
             assertThat(context).hasSingleBean(IdempifyCoreAutoConfiguration.IdempotentEntryPresenceCheck.class);
         });
@@ -492,8 +493,59 @@ class IdempifyCoreAutoConfigurationIntegrationTest {
         contextRunner
                 .withBean(IdempifyDefaults.DELEGATING_PROCESSOR_BEAN_NAME, IdempotentProcessor.class, () -> own)
                 .run(context -> {
-                    assertThat(context).doesNotHaveBean(FailureObservingIdempotentProcessorDecorator.class);
+                    assertThat(context).doesNotHaveBean(DelegatingIdempotentProcessor.class);
                     assertThat(context.getBean(IdempifyDefaults.DELEGATING_PROCESSOR_BEAN_NAME)).isSameAs(own);
+                });
+    }
+
+    @Test
+    @DisplayName("IT context when the application declares the processor dispatcher itself should log and count failures around it")
+    void context_whenApplicationDeclaresProcessorDispatcher_shouldLogAndCountFailuresAroundIt() {
+        IdempotentProcessor own = mock(IdempotentProcessor.class);
+
+        contextRunner
+                .withBean(IdempifyDefaults.DELEGATING_PROCESSOR_BEAN_NAME, IdempotentProcessor.class, () -> own)
+                .withBean(TestEntryPoint.class)
+                .run(context -> {
+                    IdempotentProcessor logging = context.getBean(TestEntryPoint.class).processor;
+                    assertThat(logging).isExactlyInstanceOf(LoggingIdempotentProcessorDecorator.class);
+
+                    IdempotentProcessor failureObserving = ((AbstractIdempotentProcessorDecorator) logging).delegate;
+                    assertThat(failureObserving).isExactlyInstanceOf(FailureObservingIdempotentProcessorDecorator.class);
+
+                    assertThat(((AbstractIdempotentProcessorDecorator) failureObserving).delegate).isSameAs(own);
+                });
+    }
+
+    @Test
+    @DisplayName("IT context when the dispatcher is asked for by its name should hand it over without decorators")
+    void context_whenDispatcherIsAskedForByItsName_shouldHandItOverWithoutDecorators() {
+        contextRunner.run(context -> assertThat(context.getBean(IdempifyDefaults.DELEGATING_PROCESSOR_BEAN_NAME))
+                .isExactlyInstanceOf(DelegatingIdempotentProcessor.class));
+    }
+
+    @Test
+    @DisplayName("IT context when an entry point is injected a processor by type should receive the decorated one")
+    void context_whenEntryPointIsInjectedProcessorByType_shouldReceiveDecoratedOne() {
+        contextRunner
+                .withBean(TestEntryPoint.class)
+                .run(context -> assertThat(context.getBean(TestEntryPoint.class).processor)
+                        .isExactlyInstanceOf(LoggingIdempotentProcessorDecorator.class)
+                        .isSameAs(context.getBean(IdempotentProcessor.class)));
+    }
+
+    @Test
+    @DisplayName("IT context when the application's primary processor is named like the default one should hand over the application's")
+    void context_whenApplicationPrimaryProcessorIsNamedLikeDefaultOne_shouldHandOverApplicationOne() {
+        IdempotentProcessor own = mock(IdempotentProcessor.class);
+
+        contextRunner
+                .withBean(IdempifyDefaults.PROCESSOR_BEAN_NAME, IdempotentProcessor.class, () -> own,
+                        definition -> definition.setPrimary(true))
+                .withBean(TestEntryPoint.class)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getBean(TestEntryPoint.class).processor).isSameAs(own);
                 });
     }
 
@@ -510,14 +562,17 @@ class IdempifyCoreAutoConfigurationIntegrationTest {
     }
 
     @Test
-    @DisplayName("IT context when an entry point asks for the processor should hand over the delegating one under the failure-observing decorator")
-    void context_whenEntryPointAsksForProcessor_shouldHandOverDelegatingOneUnderFailureObservingDecorator() {
+    @DisplayName("IT context when an entry point asks for the processor should log outside the failure counting and dispatch inside it")
+    void context_whenEntryPointAsksForProcessor_shouldLogOutsideFailureCountingAndDispatchInsideIt() {
         contextRunner.run(context -> {
-            IdempotentProcessor processor = context.getBean(IdempotentProcessor.class);
+            IdempotentProcessor logging = context.getBean(IdempotentProcessor.class);
+            assertThat(logging).isExactlyInstanceOf(LoggingIdempotentProcessorDecorator.class);
 
-            assertThat(processor).isInstanceOf(FailureObservingIdempotentProcessorDecorator.class);
-            assertThat(((AbstractIdempotentProcessorDecorator) processor).delegate)
-                    .isInstanceOf(DelegatingIdempotentProcessor.class);
+            IdempotentProcessor failureObserving = ((AbstractIdempotentProcessorDecorator) logging).delegate;
+            assertThat(failureObserving).isExactlyInstanceOf(FailureObservingIdempotentProcessorDecorator.class);
+
+            IdempotentProcessor delegating = ((AbstractIdempotentProcessorDecorator) failureObserving).delegate;
+            assertThat(delegating).isExactlyInstanceOf(DelegatingIdempotentProcessor.class);
         });
     }
 
@@ -535,6 +590,32 @@ class IdempifyCoreAutoConfigurationIntegrationTest {
                     );
 
                     assertThat(result).isEqualTo("non-blocking");
+                });
+    }
+
+    @Test
+    @DisplayName("IT context when the application serves the blocking and the external type should route each type to its own processor")
+    void context_whenApplicationServesBlockingAndExternalTypes_shouldRouteEachTypeToItsOwnProcessor() {
+        contextRunner
+                .withBean(BlockingTestProcessor.class, BlockingTestProcessor::new)
+                .withBean(ExternalTestProcessor.class, ExternalTestProcessor::new)
+                .run(context -> {
+                    IdempotentProcessor processor = context.getBean(IdempotentProcessor.class);
+                    OperationContext operationContext = new DefaultOperationContext(
+                            ResultType.ofClass(String.class), () -> "charged", KEY, null
+                    );
+
+                    Object blocking = processor.process(
+                            operationContext,
+                            TestOperationMetadata.builder().processorType(ProcessorType.TRANSACTIONAL_BLOCKING).build()
+                    );
+                    Object external = processor.process(
+                            operationContext,
+                            TestOperationMetadata.builder().processorType(ProcessorType.EXTERNAL_NON_BLOCKING).build()
+                    );
+
+                    assertThat(blocking).isEqualTo("blocking");
+                    assertThat(external).isEqualTo("external");
                 });
     }
 
@@ -741,7 +822,7 @@ class IdempifyCoreAutoConfigurationIntegrationTest {
                 .withPropertyValues("idempify.enabled=true")
                 .run(context -> {
                     assertThat(context).hasSingleBean(OperationMetadataResolver.class);
-                    assertThat(context).hasSingleBean(FailureObservingIdempotentProcessorDecorator.class);
+                    assertThat(context).hasSingleBean(LoggingIdempotentProcessorDecorator.class);
                 });
     }
 
@@ -887,6 +968,18 @@ class IdempifyCoreAutoConfigurationIntegrationTest {
 
         @Idempotent
         public void pay() { }
+    }
+
+    /**
+     * Stands in for the interceptor of idempify-aop: takes the processor by type, through its constructor.
+     */
+    private static final class TestEntryPoint {
+
+        private final IdempotentProcessor processor;
+
+        TestEntryPoint(IdempotentProcessor processor) {
+            this.processor = processor;
+        }
     }
 
     /**

@@ -54,7 +54,7 @@ public abstract class AbstractFingerprintPolicy implements FingerprintPolicy {
 
     @Override
     public void handle(FingerprintMismatchContext context) {
-        log.error("Detected operation fingerprint mismatch; {}", context);
+        log.debug("Detected operation fingerprint mismatch; {}", context);
         throw new FingerprintMismatchException(context);
     }
 }

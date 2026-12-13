@@ -280,14 +280,22 @@ public class IdempifyCoreAutoConfiguration {
         return new ExternalNonBlockingIdempotentProcessor(manager, channel, eventListener);
     }
 
-    @Primary
     @Bean(IdempifyDefaults.DELEGATING_PROCESSOR_BEAN_NAME)
     @ConditionalOnMissingBean(name = IdempifyDefaults.DELEGATING_PROCESSOR_BEAN_NAME)
-    public IdempotentProcessor idempifyDelegatingIdempotentProcessor(List<TypeAwareIdempotentProcessor> processors,
-                                                                     IdempotencyEventListener eventListener) {
-        return new FailureObservingIdempotentProcessorDecorator(
-                new DelegatingIdempotentProcessor(processors),
-                eventListener
+    public IdempotentProcessor idempifyDelegatingIdempotentProcessor(List<TypeAwareIdempotentProcessor> processors) {
+        return new DelegatingIdempotentProcessor(processors);
+    }
+
+    @Primary
+    @Bean(IdempifyDefaults.PROCESSOR_BEAN_NAME)
+    @ConditionalOnMissingBean(name = IdempifyDefaults.PROCESSOR_BEAN_NAME)
+    public IdempotentProcessor idempifyIdempotentProcessor(@Qualifier(IdempifyDefaults.DELEGATING_PROCESSOR_BEAN_NAME)
+                                                           IdempotentProcessor delegatingIdempotentProcessor,
+                                                           IdempotencyEventListener eventListener) {
+        return new LoggingIdempotentProcessorDecorator(
+                new FailureObservingIdempotentProcessorDecorator(
+                        delegatingIdempotentProcessor, eventListener
+                )
         );
     }
 
