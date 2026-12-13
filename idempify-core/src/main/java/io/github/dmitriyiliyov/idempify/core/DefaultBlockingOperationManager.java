@@ -2,6 +2,7 @@ package io.github.dmitriyiliyov.idempify.core;
 
 import io.github.dmitriyiliyov.idempify.core.fingerprint.EmptyFingerprintException;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.FingerprintMatcher;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseState;
 import io.github.dmitriyiliyov.idempify.core.result.ResultSerializer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -57,11 +58,14 @@ public class DefaultBlockingOperationManager implements BlockingOperationManager
             }
         }
 
+        ResponseState responseState = OperationStatus.PROCESSED.equals(operation.getStatus())
+                ? ResponseState.REPLAYED
+                : ResponseState.TRANSIENT;
         return new DefaultOperationDetail(
                 operation.getIdempotencyKey(),
                 operation.getStatus(),
                 operation.getResult(),
-                !OperationStatus.PROCESSED.equals(operation.getStatus())
+                responseState
         );
     }
 
@@ -99,7 +103,7 @@ public class DefaultBlockingOperationManager implements BlockingOperationManager
                 idempotencyKey,
                 newStatus,
                 result,
-                true
+                ResponseState.TRANSIENT
         );
     }
 }

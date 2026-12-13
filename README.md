@@ -220,8 +220,8 @@ with tests from unit to end to end on PostgreSQL and stripe-mock in Testcontaine
      caller's own result object, not a copy read back through the serializer.
    - An exception from the business method rolls the transaction back and reaches the caller exactly as it was
      thrown, checked or not.
-6. Once the transaction has committed - and only then - the processor publishes the operation's state to the
-   `OperationStateChannel` and reports the outcome to `IdempotencyEventListener`: `onDuplicate()` for a replay,
+6. Once the transaction has committed - and only then - the processor publishes the state of the response to the
+   `ResponseStateChannel` and reports the outcome to `IdempotencyEventListener`: `onDuplicate()` for a replay,
    `onSuccess()` for an operation it ran itself.
 
 ### Start-up Checks

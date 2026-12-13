@@ -1,5 +1,7 @@
 package io.github.dmitriyiliyov.idempify.core;
 
+import io.github.dmitriyiliyov.idempify.core.response.ResponseState;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseStateChannel;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.Objects;
@@ -27,7 +29,7 @@ public class TransactionalNonBlockingIdempotentProcessor extends AbstractNonBloc
     private final TransactionTemplate transactionTemplate;
 
     public TransactionalNonBlockingIdempotentProcessor(NonBlockingOperationManager manager,
-                                                       OperationStateChannel stateChannel,
+                                                       ResponseStateChannel stateChannel,
                                                        IdempotencyEventListener eventListener,
                                                        TransactionTemplate transactionTemplate) {
         super(manager, stateChannel, eventListener);
@@ -40,7 +42,7 @@ public class TransactionalNonBlockingIdempotentProcessor extends AbstractNonBloc
         isTransactionExists();
 
         NonBlockingOperationDetail detail = null;
-        boolean shouldRecordResponse = true;
+        ResponseState responseState = ResponseState.TRANSIENT;
 
         LockDetail lockDetail = tryLock(context, metadata);
         CallProgress progress = new CallProgress();
@@ -53,7 +55,7 @@ public class TransactionalNonBlockingIdempotentProcessor extends AbstractNonBloc
                 try {
                     processResult = transactionalProcess(context, metadata, detail, progress);
                 } catch (Throwable t) {
-                    shouldRecordResponse = false;
+                    responseState = ResponseState.ABSENT_DUE_TO_EXCEPTION;
                     if (!(t instanceof Error)) {
                         if (progress.isOperationStarted()) {
                             throw new ResultNotRecordedException(detail.getIdempotencyKey(), t);
@@ -65,10 +67,11 @@ public class TransactionalNonBlockingIdempotentProcessor extends AbstractNonBloc
 
                 if (processResult.exception() != null) {
                     wasOperationExceptionally = true;
-                    shouldRecordResponse = false;
-                    shouldRecordResponse = guardBusinessFailure(
+                    responseState = ResponseState.ABSENT_DUE_TO_EXCEPTION;
+                    responseState = guardBusinessFailure(
                             processResult.exception(), context, metadata, lockDetail.getLockToken(), progress
                     );
+                    // onExceptionallySuccess() is reported by guardBusinessFailure
                     throw processResult.exception();
                 }
 
@@ -90,7 +93,7 @@ public class TransactionalNonBlockingIdempotentProcessor extends AbstractNonBloc
                     ? new ResultNotRecordedException(context.getIdempotencyKey(), t)
                     : new EarlyFailureException(context.getIdempotencyKey(), t);
         } finally {
-            publishState(detail, shouldRecordResponse);
+            publishState(detail, responseState);
             if (lockDetail.isAcquired()) {
                 unlock(context, lockDetail, progress);
             }

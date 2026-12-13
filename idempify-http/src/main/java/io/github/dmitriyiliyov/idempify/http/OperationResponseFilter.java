@@ -3,15 +3,12 @@ package io.github.dmitriyiliyov.idempify.http;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.dmitriyiliyov.idempify.core.IdempotencyKeyException;
 import io.github.dmitriyiliyov.idempify.core.OperationMetadata;
-import io.github.dmitriyiliyov.idempify.core.OperationState;
-import io.github.dmitriyiliyov.idempify.core.OperationStateChannel;
+import io.github.dmitriyiliyov.idempify.core.OperationStatusMismatchException;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.FingerprintMatcher;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.FingerprintMismatchException;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.FingerprintPolicy;
 import io.github.dmitriyiliyov.idempify.core.request.KeyExtractor;
-import io.github.dmitriyiliyov.idempify.core.response.Response;
-import io.github.dmitriyiliyov.idempify.core.response.ResponseContainer;
-import io.github.dmitriyiliyov.idempify.core.response.ResponseManager;
+import io.github.dmitriyiliyov.idempify.core.response.*;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -31,8 +28,9 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Answers a repeat from the response recorded on the operation, and records the response of a call that was
- * not one.
+ * Answers a repeat from the response recorded on the operation, and records the response of a call that reached
+ * the operation, provided it answers the outcome on the record: the original one over any other, that of a repeat
+ * only onto a record that carries none.
  * <p>
  * An accelerator and not the guard against a second run: whether an operation has already run is settled by
  * the core on its own insert, so a lookup this filter could not complete lets the request through instead of
@@ -42,7 +40,7 @@ public class OperationResponseFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(OperationResponseFilter.class);
     private final IdempotentRequestMatcher matcher;
-    private final OperationStateChannel channel;
+    private final ResponseStateChannel channel;
     private final FingerprintMatcher fingerprintMatcher;
     private final KeyExtractor keyExtractor;
     private final ResponseManager responseManager;
@@ -57,7 +55,7 @@ public class OperationResponseFilter extends OncePerRequestFilter {
      * caller's own mapper untouched.
      */
     public OperationResponseFilter(IdempotentRequestMatcher matcher,
-                                   OperationStateChannel channel,
+                                   ResponseStateChannel channel,
                                    FingerprintMatcher fingerprintMatcher,
                                    KeyExtractor keyExtractor,
                                    ResponseManager responseManager,
@@ -227,7 +225,7 @@ public class OperationResponseFilter extends OncePerRequestFilter {
                                 HttpServletRequest request,
                                 ContentCachingResponseWrapper responseWrapper) {
         try {
-            if (!FilterUtils.wasDispatchCompleted(request) || FilterUtils.wasDispatchExceptionally(request)) {
+            if (!FilterUtils.wasDispatchCompleted(request)) {
                 log.debug(
                         "Operation (idempotencyKey={}) response is not recorded: the request failed after it was recorded",
                         idempotencyKey
@@ -235,27 +233,48 @@ public class OperationResponseFilter extends OncePerRequestFilter {
                 return;
             }
 
+            ResponseState responseState;
             try {
-                OperationState operationState = channel.consume();
-                if (operationState == null || !operationState.shouldRecordResponse()) {
-                    log.debug(
-                            "Operation (idempotencyKey={}) response is not recorded: its state is {}",
-                            idempotencyKey,
-                            operationState
-                    );
-                    return;
-                }
+                responseState = channel.consume();
             } catch (Exception e) {
-                log.error("Error when consuming operation state (idempotencyKey={})", idempotencyKey, e);
+                log.error("Error when consuming operation (idempotencyKey={}) response state", idempotencyKey, e);
                 return;
             }
 
-            Response operationResponse = new HttpResponseProvider(metadata.getResponseConfig()).provide(responseWrapper);
+            if (responseState != null && ResponseState.FOR_RECORDING.contains(responseState)) {
+                String exceptionClassName = DispatchFailureMarkingResolver.getAndClearAttribute(request);
+                Response operationResponse = new HttpResponseProvider(metadata.getResponseConfig()).provide(responseWrapper);
+                saveResponse(idempotencyKey, responseState, exceptionClassName, operationResponse);
+                return;
+            }
 
-            // DISCUSS is concurrently involve possible
-            responseManager.save(idempotencyKey, operationResponse);
+            log.debug("Operation (idempotencyKey={}) response is not recorded: its state is {}",
+                    idempotencyKey, responseState);
         } catch (Exception e) {
-            log.error("Error when saving operation response (idempotencyKey={})", idempotencyKey, e);
+            log.error("Error when saving operation (idempotencyKey={}) response", idempotencyKey, e);
+        }
+    }
+
+    /**
+     * A refusal of an answer to a failure is expected: the failure came after the operation, so it is not the
+     * outcome on the record. The refusal of an answer no failure stands behind is let out.
+     */
+    private void saveResponse(UUID idempotencyKey,
+                              ResponseState responseState,
+                              String exceptionClassName,
+                              Response response) {
+        try {
+            if (ResponseState.TRANSIENT.equals(responseState)) {
+                responseManager.save(idempotencyKey, exceptionClassName, response);
+            } else {
+                responseManager.saveIfAbsent(idempotencyKey, exceptionClassName, response);
+            }
+        } catch (OperationStatusMismatchException osme) {
+            if (exceptionClassName == null) {
+                throw osme;
+            }
+            log.debug("Operation (idempotencyKey={}) response is not recorded: it answers {}, which is not the recorded outcome",
+                    idempotencyKey, exceptionClassName);
         }
     }
 }

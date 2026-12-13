@@ -1,5 +1,7 @@
 package io.github.dmitriyiliyov.idempify.metrics;
 
+import io.github.dmitriyiliyov.idempify.core.OperationStatus;
+import io.github.dmitriyiliyov.idempify.core.OperationStatusMismatchException;
 import io.github.dmitriyiliyov.idempify.core.cache.CacheEventListener;
 import io.github.dmitriyiliyov.idempify.core.cache.InMemoryCacheResponseRepositoryDecorator;
 import io.github.dmitriyiliyov.idempify.core.response.DefaultRawResponseContainer;
@@ -109,7 +111,7 @@ class MetricsCacheComponentTest {
             ResponseRepository tested = cacheOver(repository, context.getBean(CacheEventListener.class));
 
             // when
-            tested.save(KEY, "raw-response");
+            tested.save(KEY, null, "raw-response", OperationStatus.PROCESSED_STATUSES);
             Optional<RawResponseContainer> replayed = tested.findByIdempotencyKey(KEY);
 
             // then
@@ -148,10 +150,31 @@ class MetricsCacheComponentTest {
         }
 
         @Override
-        public RawResponseContainer save(UUID idempotencyKey, String response) {
+        public RawResponseContainer save(UUID idempotencyKey, String exceptionClassName, String response,
+                                         Set<OperationStatus> onStatuses) {
             RawResponseContainer saved = container(TTL.toMillis());
             containers.put(idempotencyKey, saved);
             return saved;
+        }
+
+        @Override
+        public RawResponseContainer saveIfAbsent(UUID idempotencyKey, String exceptionClassName, String response,
+                                                 Set<OperationStatus> onStatuses) {
+            RawResponseContainer stored = containers.get(idempotencyKey);
+            if (stored == null) {
+                throw new OperationStatusMismatchException(
+                        "Operation (idempotencyKey=%s) has no completed record".formatted(idempotencyKey));
+            }
+            if (stored.getResponse() != null) {
+                return stored;
+            }
+            RawResponseContainer filled = new DefaultRawResponseContainer(
+                    response,
+                    stored.getFingerprint(),
+                    stored.getRemainingMillis()
+            );
+            containers.put(idempotencyKey, filled);
+            return filled;
         }
 
         @Override

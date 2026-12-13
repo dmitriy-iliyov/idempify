@@ -31,6 +31,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
 
@@ -193,10 +194,13 @@ class IdempifyCoreAutoConfigurationIntegrationTest {
     }
 
     @Test
-    @DisplayName("IT context when no OperationStateChannel exists should fail to start")
-    void context_whenNoOperationStateChannelExists_shouldFailToStart() {
+    @DisplayName("IT context when no ResponseStateChannel exists should fail to start")
+    void context_whenNoResponseStateChannelExists_shouldFailToStart() {
         contextRunnerWithout(Dependency.STATE_CHANNEL)
-                .run(context -> assertThat(context).hasFailed());
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context).getFailure().hasStackTraceContaining(ResponseStateChannel.class.getName());
+                });
     }
 
     @Test
@@ -877,7 +881,14 @@ class IdempifyCoreAutoConfigurationIntegrationTest {
         private int lookups;
 
         @Override
-        public RawResponseContainer save(UUID idempotencyKey, String response) {
+        public RawResponseContainer save(UUID idempotencyKey, String exceptionClassName, String response,
+                                         Set<OperationStatus> onStatuses) {
+            return container();
+        }
+
+        @Override
+        public RawResponseContainer saveIfAbsent(UUID idempotencyKey, String exceptionClassName, String response,
+                                                 Set<OperationStatus> onStatuses) {
             return container();
         }
 
@@ -915,7 +926,7 @@ class IdempifyCoreAutoConfigurationIntegrationTest {
         RESPONSE_SERIALIZER(runner -> runner.withBean(ResponseSerializer.class, () -> mock(ResponseSerializer.class))),
         RESPONSE_DESERIALIZER(runner -> runner.withBean(
                 ResponseDeserializer.class, () -> mock(ResponseDeserializer.class))),
-        STATE_CHANNEL(runner -> runner.withBean(OperationStateChannel.class, () -> mock(OperationStateChannel.class))),
+        STATE_CHANNEL(runner -> runner.withBean(ResponseStateChannel.class, () -> mock(ResponseStateChannel.class))),
         TRANSACTION_TEMPLATE(runner -> runner.withBean(
                 TransactionTemplate.class, () -> new TransactionTemplate(mock(PlatformTransactionManager.class)))),
         CLOCK(runner -> runner.withBean(Clock.class, TestClock::standingStill)),

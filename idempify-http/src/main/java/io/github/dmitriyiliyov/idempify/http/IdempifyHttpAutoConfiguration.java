@@ -2,13 +2,13 @@ package io.github.dmitriyiliyov.idempify.http;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.dmitriyiliyov.idempify.core.OperationMetadataResolver;
-import io.github.dmitriyiliyov.idempify.core.OperationStateChannel;
 import io.github.dmitriyiliyov.idempify.core.config.ConditionalOnIdempifyEnabled;
 import io.github.dmitriyiliyov.idempify.core.config.IdempotentEntry;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.FingerprintMatcher;
 import io.github.dmitriyiliyov.idempify.core.request.KeyExtractor;
 import io.github.dmitriyiliyov.idempify.core.request.RequestContextProvider;
 import io.github.dmitriyiliyov.idempify.core.response.ResponseManager;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseStateChannel;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -40,8 +40,8 @@ public class IdempifyHttpAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public OperationStateChannel idempifyHttpAttributesOperationStateChannel() {
-        return new HttpAttributesOperationStateChannel();
+    public ResponseStateChannel idempifyHttpAttributesResponseStateChannel() {
+        return new HttpAttributesResponseStateChannel();
     }
 
     @Bean
@@ -75,7 +75,7 @@ public class IdempifyHttpAutoConfiguration {
     @ConditionalOnMissingBean
     public FilterRegistrationBean<OperationResponseFilter> idempifyOperationResponseFilterRegistrationBean(
             IdempotentRequestMatcher matcher,
-            OperationStateChannel channel,
+            ResponseStateChannel channel,
             FingerprintMatcher fingerprintMatcher,
             KeyExtractor keyExtractor,
             ResponseManager responseManager,

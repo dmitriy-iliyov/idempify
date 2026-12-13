@@ -3,6 +3,7 @@ package io.github.dmitriyiliyov.idempify.core;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.EmptyFingerprintException;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.FingerprintMatcher;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.FingerprintPolicy;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseState;
 import io.github.dmitriyiliyov.idempify.core.result.ResultSerializer;
 import io.github.dmitriyiliyov.idempify.core.result.ResultType;
 import org.junit.jupiter.api.BeforeEach;
@@ -117,7 +118,7 @@ class DefaultBlockingOperationManagerUnitTest {
         assertThat(detail.getIdempotencyKey()).isEqualTo(KEY);
         assertThat(detail.getStatus()).isEqualTo(OperationStatus.IN_PROCESS);
         assertThat(detail.getResult()).isNull();
-        assertThat(detail.shouldRecordResponse()).isTrue();
+        assertThat(detail.getResponseState()).isEqualTo(ResponseState.TRANSIENT);
     }
 
     @Test
@@ -153,7 +154,7 @@ class DefaultBlockingOperationManagerUnitTest {
         // then
         assertThat(detail.getStatus()).isEqualTo(OperationStatus.PROCESSED);
         assertThat(detail.getResult()).isEqualTo("result");
-        assertThat(detail.shouldRecordResponse()).isFalse();
+        assertThat(detail.getResponseState()).isEqualTo(ResponseState.REPLAYED);
     }
 
     @Test
@@ -167,7 +168,7 @@ class DefaultBlockingOperationManagerUnitTest {
 
         // then
         assertThat(detail.getStatus()).isEqualTo(OperationStatus.PROCESSED);
-        assertThat(detail.shouldRecordResponse()).isFalse();
+        assertThat(detail.getResponseState()).isEqualTo(ResponseState.REPLAYED);
         assertThat(detail.getResult()).isNull();
     }
 
@@ -184,7 +185,7 @@ class DefaultBlockingOperationManagerUnitTest {
 
         // then
         assertThat(detail.getStatus()).isEqualTo(OperationStatus.IN_PROCESS);
-        assertThat(detail.shouldRecordResponse()).isTrue();
+        assertThat(detail.getResponseState()).isEqualTo(ResponseState.TRANSIENT);
         assertThat(detail.getResult()).isNull();
         verify(repository, times(1)).update(claim, OperationStatus.PROCESSED);
     }
@@ -307,7 +308,7 @@ class DefaultBlockingOperationManagerUnitTest {
         OperationDetail detail = tested.complete(KEY, "result", TTL);
 
         // then
-        assertThat(detail.shouldRecordResponse()).isTrue();
+        assertThat(detail.getResponseState()).isEqualTo(ResponseState.TRANSIENT);
         assertThat(detail.getIdempotencyKey()).isEqualTo(KEY);
         assertThat(detail.getStatus()).isEqualTo(OperationStatus.PROCESSED);
     }

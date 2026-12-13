@@ -1,5 +1,7 @@
 package io.github.dmitriyiliyov.idempify.core;
 
+import io.github.dmitriyiliyov.idempify.core.response.ResponseState;
+
 import java.util.UUID;
 
 /**
@@ -9,11 +11,13 @@ import java.util.UUID;
  * The status is what says whether the business method still has to run. The result says nothing but itself,
  * {@code null} included, because a business method is allowed to return none.
  */
-public interface OperationDetail extends OperationState {
+public interface OperationDetail {
 
     UUID getIdempotencyKey();
 
     OperationStatus getStatus();
 
     Object getResult();
+
+    ResponseState getResponseState();
 }

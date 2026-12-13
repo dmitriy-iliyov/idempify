@@ -1,5 +1,7 @@
 package io.github.dmitriyiliyov.idempify.cache.redis;
 
+import io.github.dmitriyiliyov.idempify.core.OperationStatus;
+import io.github.dmitriyiliyov.idempify.core.OperationStatusMismatchException;
 import io.github.dmitriyiliyov.idempify.core.cache.CacheEventListener;
 import io.github.dmitriyiliyov.idempify.core.cache.CachePropertiesHolder;
 import io.github.dmitriyiliyov.idempify.core.response.DefaultRawResponseContainer;
@@ -139,6 +141,27 @@ class IdempifyRedisCacheComponentTest {
         });
     }
 
+    @Test
+    @DisplayName("CT saveIfAbsent() when the record has no response should leave redis empty until the next lookup caches it")
+    void saveIfAbsent_whenRecordHasNoResponse_shouldLeaveRedisEmptyUntilNextLookupCachesIt() {
+        // when / then
+        runner.run(context -> {
+            RecordingRepository repository = new RecordingRepository(container(IDEMPOTENCY_KEY, null));
+            ResponseRepository tested = context.getBean(ResponseRepositoryWrapper.class).wrap(repository);
+
+            tested.saveIfAbsent(IDEMPOTENCY_KEY, null, "replayed-response", OperationStatus.PROCESSED_STATUSES);
+            assertThat(redis.execInContainer("redis-cli", "EXISTS", redisKey(IDEMPOTENCY_KEY)).getStdout().strip())
+                    .isEqualTo("0");
+
+            tested.findByIdempotencyKey(IDEMPOTENCY_KEY);
+            Optional<RawResponseContainer> replayed = tested.findByIdempotencyKey(IDEMPOTENCY_KEY);
+
+            assertThat(replayed).hasValueSatisfying(container ->
+                    assertThat(container.getResponse()).isEqualTo("replayed-response"));
+            assertThat(repository.keys).containsExactly(IDEMPOTENCY_KEY);
+        });
+    }
+
     private static RedisConnectionFactory connectionFactory() {
         LettuceConnectionFactory connectionFactory =
                 new LettuceConnectionFactory(redis.getHost(), redis.getMappedPort(6379));
@@ -173,11 +196,32 @@ class IdempifyRedisCacheComponentTest {
         }
 
         @Override
-        public RawResponseContainer save(UUID idempotencyKey, String response) {
+        public RawResponseContainer save(UUID idempotencyKey, String exceptionClassName, String response,
+                                         Set<OperationStatus> onStatuses) {
             RawResponseContainer saved =
                     new DefaultRawResponseContainer(response, "fingerprint", Duration.ofHours(1).toMillis());
             containers.put(idempotencyKey, saved);
             return saved;
+        }
+
+        @Override
+        public RawResponseContainer saveIfAbsent(UUID idempotencyKey, String exceptionClassName, String response,
+                                                 Set<OperationStatus> onStatuses) {
+            RawResponseContainer stored = containers.get(idempotencyKey);
+            if (stored == null) {
+                throw new OperationStatusMismatchException(
+                        "Operation (idempotencyKey=%s) has no completed record".formatted(idempotencyKey));
+            }
+            if (stored.getResponse() != null) {
+                return stored;
+            }
+            RawResponseContainer filled = new DefaultRawResponseContainer(
+                    response,
+                    stored.getFingerprint(),
+                    stored.getRemainingMillis()
+            );
+            containers.put(idempotencyKey, filled);
+            return filled;
         }
 
         @Override

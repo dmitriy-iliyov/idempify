@@ -205,7 +205,7 @@ public class IdempifyCoreAutoConfiguration {
     public TypeAwareIdempotentProcessor idempifyTransactionalBlockingTypeAwareIdempotentProcessor(
             TransactionTemplate transactionTemplate,
             BlockingOperationManager manager,
-            OperationStateChannel channel,
+            ResponseStateChannel channel,
             IdempotencyEventListener eventListener
     ) {
         return new TransactionalBlockingIdempotentProcessor(transactionTemplate, manager, channel, eventListener);
@@ -262,7 +262,7 @@ public class IdempifyCoreAutoConfiguration {
     @ProvidesProcessorType(type = ProcessorType.TRANSACTIONAL_NON_BLOCKING)
     public TypeAwareIdempotentProcessor idempifyTransactionalNonBlockingTypeAwareIdempotentProcessor(
             NonBlockingOperationManager manager,
-            OperationStateChannel channel,
+            ResponseStateChannel channel,
             IdempotencyEventListener eventListener,
             TransactionTemplate transactionTemplate
     ) {
@@ -274,7 +274,7 @@ public class IdempifyCoreAutoConfiguration {
     @ProvidesProcessorType(type = ProcessorType.EXTERNAL_NON_BLOCKING)
     public TypeAwareIdempotentProcessor idempifyExternalNonBlockingTypeAwareIdempotentProcessor(
             NonBlockingOperationManager manager,
-            OperationStateChannel channel,
+            ResponseStateChannel channel,
             IdempotencyEventListener eventListener
     ) {
         return new ExternalNonBlockingIdempotentProcessor(manager, channel, eventListener);

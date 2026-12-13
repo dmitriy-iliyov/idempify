@@ -1,7 +1,6 @@
 package io.github.dmitriyiliyov.idempify.flyway;
 
 import io.github.dmitriyiliyov.idempify.aop.IdempifyAopAutoConfiguration;
-import io.github.dmitriyiliyov.idempify.core.OperationStateChannel;
 import io.github.dmitriyiliyov.idempify.core.config.IdempifyCoreAutoConfiguration;
 import io.github.dmitriyiliyov.idempify.core.config.IdempifySchemaMigrator;
 import io.github.dmitriyiliyov.idempify.core.config.NoopIdempifySchemaMigrator;
@@ -13,6 +12,7 @@ import io.github.dmitriyiliyov.idempify.core.request.RequestContextProvider;
 import io.github.dmitriyiliyov.idempify.core.request.RequestType;
 import io.github.dmitriyiliyov.idempify.core.response.ResponseDeserializer;
 import io.github.dmitriyiliyov.idempify.core.response.ResponseSerializer;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseStateChannel;
 import io.github.dmitriyiliyov.idempify.core.result.ResultDeserializer;
 import io.github.dmitriyiliyov.idempify.core.result.ResultSerializer;
 import io.github.dmitriyiliyov.idempify.postgresql.IdempifyPostgreSqlAutoConfiguration;
@@ -73,7 +73,7 @@ class IdempifyFlywayAssemblyComponentTest {
             .withBean(ResultDeserializer.class, () -> mock(ResultDeserializer.class))
             .withBean(ResponseSerializer.class, () -> mock(ResponseSerializer.class))
             .withBean(ResponseDeserializer.class, () -> mock(ResponseDeserializer.class))
-            .withBean(OperationStateChannel.class, () -> mock(OperationStateChannel.class))
+            .withBean(ResponseStateChannel.class, () -> mock(ResponseStateChannel.class))
             .withBean(RequestContextProvider.class, () -> mock(RequestContextProvider.class))
             .withBean(KeyExtractor.class, IdempifyFlywayAssemblyComponentTest::httpKeyExtractor)
             .withBean(BodyCanonicalizerCreator.class, IdempifyFlywayAssemblyComponentTest::jsonCanonicalizerCreator);

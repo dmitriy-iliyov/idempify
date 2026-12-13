@@ -104,7 +104,6 @@ public final class IdempotencyConfig {
                         .formatted(processorType)
                 );
             }
-
         }
 
         if (conflictConfig != null) {

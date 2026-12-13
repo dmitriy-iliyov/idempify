@@ -2,6 +2,8 @@ package io.github.dmitriyiliyov.idempify.core;
 
 import io.github.dmitriyiliyov.idempify.core.conflict.ConflictException;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.FingerprintException;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseState;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseStateChannel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -26,7 +28,7 @@ public abstract class AbstractNonBlockingIdempotentProcessor implements TypeAwar
 
     private static final Logger log = LoggerFactory.getLogger(AbstractNonBlockingIdempotentProcessor.class);
     protected final NonBlockingOperationManager manager;
-    protected final OperationStateChannel stateChannel;
+    protected final ResponseStateChannel stateChannel;
     protected final IdempotencyEventListener eventListener;
 
     /**
@@ -34,7 +36,7 @@ public abstract class AbstractNonBlockingIdempotentProcessor implements TypeAwar
      * event is sent, the outcome of the operation is decided, and a metric has no right to change it.
      */
     public AbstractNonBlockingIdempotentProcessor(NonBlockingOperationManager manager,
-                                                  OperationStateChannel stateChannel,
+                                                  ResponseStateChannel stateChannel,
                                                   IdempotencyEventListener eventListener) {
         this.manager = Objects.requireNonNull(manager, "manager cannot be null");
         this.stateChannel = Objects.requireNonNull(stateChannel, "stateChannel cannot be null");
@@ -111,34 +113,35 @@ public abstract class AbstractNonBlockingIdempotentProcessor implements TypeAwar
      * @param metadata the resolved settings of its call site.
      * @param lockToken the token this call holds the claim under.
      * @param progress the progress of this call, marked once the key is released.
-     * @return whether the transport should record a response - {@code true} exactly when the failure was kept.
+     * @return {@link ResponseState#TRANSIENT} when the failure was kept, {@link ResponseState#ABSENT_DUE_TO_EXCEPTION}
+     *         when the key was released.
      * @throws FailureNotRecordedException if the key could neither be released nor the failure recorded,
      *         carrying {@code t} as suppressed; an {@link Error} passes through untouched.
      */
-    protected boolean guardBusinessFailure(Throwable t,
+    protected ResponseState guardBusinessFailure(Throwable t,
                                            OperationContext context,
                                            OperationMetadata metadata,
                                            UUID lockToken,
                                            IdempotentProcessorUtils.CallProgress progress) {
         try {
             List<Class<? extends Throwable>> recordForList = metadata.getResponseConfig().getRecordFor();
-            boolean isFailureRecorded;
+            ResponseState responseState;
             FailureType libraryFailureType = IdempotentProcessorUtils.libraryFailureTypeOf(t);
             if (libraryFailureType != null) {
-                isFailureRecorded = false;
+                responseState = ResponseState.ABSENT_DUE_TO_EXCEPTION;
                 releaseKey(context, lockToken, progress);
             } else {
-                isFailureRecorded = isRecordable(t, recordForList);
-
-                if (isFailureRecorded) {
+                if (isRecordable(t, recordForList)) {
                     manager.completeExceptionally(context, t, metadata.getTtl(), lockToken);
                     eventListener.onExceptionallySuccess();
+                    return ResponseState.TRANSIENT;
                 } else {
                     releaseKey(context, lockToken, progress);
                     eventListener.onBusinessFailure();
+                    return ResponseState.ABSENT_DUE_TO_EXCEPTION;
                 }
             }
-            return isFailureRecorded;
+            return responseState;
         } catch (Exception e) {
             throw new FailureNotRecordedException(context.getIdempotencyKey(), e, t);
         }
@@ -176,29 +179,31 @@ public abstract class AbstractNonBlockingIdempotentProcessor implements TypeAwar
     }
 
     /**
-     * Tells the transport whether to record a response. A failure of the channel is logged and swallowed: the
+     * Tells the transport where the response comes from. A failure of the channel is logged and swallowed: the
      * outcome is decided by then, and the claim still has to be given back.
      */
-    protected void publishState(NonBlockingOperationDetail detail, boolean shouldRecordResponse) {
+    protected void publishState(NonBlockingOperationDetail detail, ResponseState responseState) {
         try {
-            final boolean recordResponse = shouldRecordResponse(detail, shouldRecordResponse);
-            stateChannel.publish(() -> recordResponse);
+            final ResponseState recordResponse = resolveResponseState(detail, responseState);
+            stateChannel.publish(recordResponse);
         } catch (Exception e) {
-            log.error("Error when publishing operation state", e);
+            log.error("Error when publishing operation response state", e);
         }
     }
 
     /**
-     * Never {@code true} without a detail or for one that has nothing new to record, such as a replay;
-     * otherwise what the processor decided.
+     * {@link ResponseState#ABSENT_DUE_TO_EXCEPTION} without a detail or when the processor decided so: the detail of
+     * a failed call was read before the failure and does not know of it. Otherwise the state the detail carries, and
+     * the processor's own only when it carries none.
      */
-    protected boolean shouldRecordResponse(NonBlockingOperationDetail detail, boolean shouldRecordResponse) {
-        if (detail == null) {
-            return false;
-        } else if (!detail.shouldRecordResponse()) {
-            return false;
+    protected ResponseState resolveResponseState(NonBlockingOperationDetail detail, ResponseState responseState) {
+        if (detail == null || ResponseState.ABSENT_DUE_TO_EXCEPTION.equals(responseState)) {
+            return ResponseState.ABSENT_DUE_TO_EXCEPTION;
+        }
+        if (detail.getResponseState() != null) {
+            return detail.getResponseState();
         } else {
-            return shouldRecordResponse;
+            return responseState;
         }
     }
 

@@ -3,9 +3,7 @@ package io.github.dmitriyiliyov.idempify.core;
 import io.github.dmitriyiliyov.idempify.core.config.IdempifyDefaults;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.*;
 import io.github.dmitriyiliyov.idempify.core.request.RequestContext;
-import io.github.dmitriyiliyov.idempify.core.response.Response;
-import io.github.dmitriyiliyov.idempify.core.response.ResponseDeserializer;
-import io.github.dmitriyiliyov.idempify.core.response.ResponseSerializer;
+import io.github.dmitriyiliyov.idempify.core.response.*;
 import io.github.dmitriyiliyov.idempify.core.result.ResultDeserializer;
 import io.github.dmitriyiliyov.idempify.core.result.ResultSerializer;
 import io.github.dmitriyiliyov.idempify.core.result.ResultType;
@@ -256,20 +254,20 @@ class IdempifyCoreComponentTest {
     }
 
     @Test
-    @DisplayName("CT request when the operation is replayed should tell the transport there is nothing new to record")
-    void request_whenOperationIsReplayed_shouldTellTransportThereIsNothingNewToRecord() throws Throwable {
+    @DisplayName("CT request when the operation is replayed should tell the transport the response is a replayed one")
+    void request_whenOperationIsReplayed_shouldTellTransportResponseIsReplayedOne() throws Throwable {
         // given
         RecordingOperation operation = new RecordingOperation("charged");
 
         // when
         call(KEY, request("body"), metadata(false), operation);
-        OperationState firstRun = channel.consume();
+        ResponseState firstRun = channel.consume();
         call(KEY, request("body"), metadata(false), operation);
-        OperationState replay = channel.consume();
+        ResponseState replay = channel.consume();
 
         // then
-        assertThat(firstRun.shouldRecordResponse()).isTrue();
-        assertThat(replay.shouldRecordResponse()).isFalse();
+        assertThat(firstRun).isEqualTo(ResponseState.TRANSIENT);
+        assertThat(replay).isEqualTo(ResponseState.REPLAYED);
         assertThat(repository.find(KEY).orElseThrow().remainingMillis())
                 .isEqualTo(Duration.parse(IdempifyDefaults.TTL_VALUE).toMillis());
     }
@@ -550,10 +548,10 @@ class IdempifyCoreComponentTest {
         }
     }
 
-    private static final class RecordingStateChannel implements OperationStateChannel {
+    private static final class RecordingStateChannel implements ResponseStateChannel {
 
         private final IntSupplier commits;
-        private OperationState state;
+        private ResponseState state;
         private int commitsAtPublish;
 
         private RecordingStateChannel(IntSupplier commits) {
@@ -561,14 +559,14 @@ class IdempifyCoreComponentTest {
         }
 
         @Override
-        public void publish(OperationState state) {
+        public void publish(ResponseState state) {
             this.state = state;
             this.commitsAtPublish = commits.getAsInt();
         }
 
         @Override
-        public OperationState consume() {
-            OperationState consumed = state;
+        public ResponseState consume() {
+            ResponseState consumed = state;
             state = null;
             return consumed;
         }

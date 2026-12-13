@@ -4,6 +4,8 @@ import io.github.dmitriyiliyov.idempify.core.config.IdempifyDefaults;
 import io.github.dmitriyiliyov.idempify.core.conflict.OperationInProgressException;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.FingerprintMismatchException;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.FingerprintPolicy;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseState;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseStateChannel;
 import io.github.dmitriyiliyov.idempify.core.result.ResultType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -43,7 +45,7 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
     BlockingOperationManager operationManager;
 
     @Mock
-    OperationStateChannel channel;
+    ResponseStateChannel channel;
 
     @Mock
     IdempotencyEventListener eventListener;
@@ -123,7 +125,7 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
 
         runCallbackInTransaction();
         when(operationManager.startOrReply(context, metadata))
-                .thenReturn(detail(OperationStatus.PROCESSED, false, "replayed"));
+                .thenReturn(detail(OperationStatus.PROCESSED, ResponseState.REPLAYED, "replayed"));
 
         // when
         Object result = tested.process(context, metadata);
@@ -144,9 +146,9 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
 
         runCallbackInTransaction();
         when(operationManager.startOrReply(context, metadata))
-                .thenReturn(detail(OperationStatus.IN_PROCESS, true, null));
+                .thenReturn(detail(OperationStatus.IN_PROCESS, ResponseState.TRANSIENT, null));
         when(operationManager.complete(KEY, "fresh", TTL))
-                .thenReturn(detail(OperationStatus.PROCESSED, true, "fresh"));
+                .thenReturn(detail(OperationStatus.PROCESSED, ResponseState.TRANSIENT, "fresh"));
 
         // when
         Object result = tested.process(context, metadata);
@@ -166,9 +168,9 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
 
         runCallbackInTransaction();
         when(operationManager.startOrReply(context, metadata))
-                .thenReturn(detail(OperationStatus.IN_PROCESS, true, null));
+                .thenReturn(detail(OperationStatus.IN_PROCESS, ResponseState.TRANSIENT, null));
         when(operationManager.complete(KEY, "fresh", TTL))
-                .thenReturn(detail(OperationStatus.PROCESSED, true, "fresh"));
+                .thenReturn(detail(OperationStatus.PROCESSED, ResponseState.TRANSIENT, "fresh"));
 
         // when
         tested.process(context, metadata);
@@ -187,7 +189,7 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
 
         runCallbackInTransaction();
         when(operationManager.startOrReply(context, metadata))
-                .thenReturn(detail(OperationStatus.PROCESSED, false, "replayed"));
+                .thenReturn(detail(OperationStatus.PROCESSED, ResponseState.REPLAYED, "replayed"));
 
         // when
         tested.process(context, metadata);
@@ -207,7 +209,7 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
 
         runCallbackInTransaction();
         when(operationManager.startOrReply(context, metadata))
-                .thenReturn(detail(OperationStatus.PROCESSED, false, null));
+                .thenReturn(detail(OperationStatus.PROCESSED, ResponseState.REPLAYED, null));
 
         // when
         Object result = tested.process(context, metadata);
@@ -223,18 +225,18 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
         // given
         OperationContext context = context(new RecordingCallback("fresh"));
         OperationMetadata metadata = TestOperationMetadata.builder().build();
-        OperationDetail completed = detail(OperationStatus.PROCESSED, true, "fresh");
+        OperationDetail completed = detail(OperationStatus.PROCESSED, ResponseState.TRANSIENT, "fresh");
 
         runCallbackInTransaction();
         when(operationManager.startOrReply(context, metadata))
-                .thenReturn(detail(OperationStatus.IN_PROCESS, true, null));
+                .thenReturn(detail(OperationStatus.IN_PROCESS, ResponseState.TRANSIENT, null));
         when(operationManager.complete(KEY, "fresh", TTL)).thenReturn(completed);
 
         // when
         tested.process(context, metadata);
 
         // then
-        verify(channel, times(1)).publish(completed);
+        verify(channel, times(1)).publish(ResponseState.TRANSIENT);
     }
 
     @Test
@@ -243,7 +245,7 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
         // given
         OperationContext context = context(new RecordingCallback("fresh"));
         OperationMetadata metadata = TestOperationMetadata.builder().build();
-        OperationDetail replayed = detail(OperationStatus.PROCESSED, false, "replayed");
+        OperationDetail replayed = detail(OperationStatus.PROCESSED, ResponseState.REPLAYED, "replayed");
 
         runCallbackInTransaction();
         when(operationManager.startOrReply(context, metadata)).thenReturn(replayed);
@@ -252,7 +254,7 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
         tested.process(context, metadata);
 
         // then
-        verify(channel, times(1)).publish(replayed);
+        verify(channel, times(1)).publish(ResponseState.REPLAYED);
     }
 
     @Test
@@ -265,7 +267,7 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
 
         runCallbackInTransaction();
         when(operationManager.startOrReply(context, metadata))
-                .thenReturn(detail(OperationStatus.IN_PROCESS, true, null));
+                .thenReturn(detail(OperationStatus.IN_PROCESS, ResponseState.TRANSIENT, null));
 
         // when / then
         assertThatThrownBy(() -> tested.process(context, metadata)).isSameAs(thrown);
@@ -284,7 +286,7 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
 
         runCallbackInTransaction();
         when(operationManager.startOrReply(context, metadata))
-                .thenReturn(detail(OperationStatus.IN_PROCESS, true, null));
+                .thenReturn(detail(OperationStatus.IN_PROCESS, ResponseState.TRANSIENT, null));
 
         // when / then
         assertThatThrownBy(() -> tested.process(context, metadata)).isSameAs(thrown);
@@ -324,7 +326,7 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
 
         runCallbackInTransaction();
         when(operationManager.startOrReply(context, metadata))
-                .thenReturn(detail(OperationStatus.IN_PROCESS, true, null));
+                .thenReturn(detail(OperationStatus.IN_PROCESS, ResponseState.TRANSIENT, null));
 
         // when
         assertThatThrownBy(() -> tested.process(context, metadata))
@@ -364,7 +366,7 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
 
         runCallbackInTransaction();
         when(operationManager.startOrReply(context, metadata))
-                .thenReturn(detail(OperationStatus.IN_PROCESS, true, null));
+                .thenReturn(detail(OperationStatus.IN_PROCESS, ResponseState.TRANSIENT, null));
 
         // when
         assertThatThrownBy(() -> tested.process(context, metadata))
@@ -457,9 +459,9 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
 
         runCallbackInTransaction();
         when(operationManager.startOrReply(context, metadata))
-                .thenReturn(detail(OperationStatus.IN_PROCESS, true, null));
+                .thenReturn(detail(OperationStatus.IN_PROCESS, ResponseState.TRANSIENT, null));
         when(operationManager.complete(KEY, "fresh", TTL))
-                .thenReturn(detail(OperationStatus.PROCESSED, true, "fresh"));
+                .thenReturn(detail(OperationStatus.PROCESSED, ResponseState.TRANSIENT, "fresh"));
 
         // when
         tested.process(context, metadata);
@@ -478,9 +480,9 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
 
         runCallbackInTransaction();
         when(operationManager.startOrReply(context, metadata))
-                .thenReturn(detail(OperationStatus.IN_PROCESS, true, null));
+                .thenReturn(detail(OperationStatus.IN_PROCESS, ResponseState.TRANSIENT, null));
         when(operationManager.complete(KEY, "fresh", callSiteTtl))
-                .thenReturn(detail(OperationStatus.PROCESSED, true, "fresh"));
+                .thenReturn(detail(OperationStatus.PROCESSED, ResponseState.TRANSIENT, "fresh"));
 
         // when
         Object result = tested.process(context, metadata);
@@ -535,7 +537,7 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
 
         runCallbackInTransaction();
         when(operationManager.startOrReply(context, metadata))
-                .thenReturn(detail(OperationStatus.IN_PROCESS, true, null));
+                .thenReturn(detail(OperationStatus.IN_PROCESS, ResponseState.TRANSIENT, null));
         when(operationManager.complete(KEY, "fresh", TTL)).thenThrow(mismatch);
 
         // when / then
@@ -556,7 +558,7 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
 
         runCallbackInTransaction();
         when(operationManager.startOrReply(context, metadata))
-                .thenReturn(detail(OperationStatus.IN_PROCESS, true, null));
+                .thenReturn(detail(OperationStatus.IN_PROCESS, ResponseState.TRANSIENT, null));
         when(operationManager.complete(KEY, "fresh", TTL)).thenThrow(error);
 
         // when / then
@@ -574,7 +576,7 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
 
         runCallbackInTransaction();
         when(operationManager.startOrReply(context, metadata))
-                .thenReturn(detail(OperationStatus.IN_PROCESS, true, null));
+                .thenReturn(detail(OperationStatus.IN_PROCESS, ResponseState.TRANSIENT, null));
 
         // when / then
         assertThatThrownBy(() -> tested.process(context, metadata)).isSameAs(refusal);
@@ -591,7 +593,7 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
 
         runCallbackInTransaction();
         when(operationManager.startOrReply(context, metadata))
-                .thenReturn(detail(OperationStatus.IN_PROCESS, true, null));
+                .thenReturn(detail(OperationStatus.IN_PROCESS, ResponseState.TRANSIENT, null));
 
         // when / then
         assertThatThrownBy(() -> tested.process(context, metadata)).isSameAs(interruption);
@@ -611,7 +613,7 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
 
         runCallbackInTransaction();
         when(operationManager.startOrReply(context, metadata))
-                .thenReturn(detail(OperationStatus.IN_PROCESS, true, null));
+                .thenReturn(detail(OperationStatus.IN_PROCESS, ResponseState.TRANSIENT, null));
 
         // when / then
         assertThatThrownBy(() -> tested.process(context, metadata)).isSameAs(failure);
@@ -625,13 +627,13 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
         // given
         OperationContext context = context(new RecordingCallback("fresh"));
         OperationMetadata metadata = TestOperationMetadata.builder().build();
-        OperationDetail completed = detail(OperationStatus.PROCESSED, true, "fresh");
+        OperationDetail completed = detail(OperationStatus.PROCESSED, ResponseState.TRANSIENT, "fresh");
 
         runCallbackInTransaction();
         when(operationManager.startOrReply(context, metadata))
-                .thenReturn(detail(OperationStatus.IN_PROCESS, true, null));
+                .thenReturn(detail(OperationStatus.IN_PROCESS, ResponseState.TRANSIENT, null));
         when(operationManager.complete(KEY, "fresh", TTL)).thenReturn(completed);
-        doThrow(new IllegalStateException("no request bound to thread")).when(channel).publish(completed);
+        doThrow(new IllegalStateException("no request bound to thread")).when(channel).publish(ResponseState.TRANSIENT);
 
         // when
         Object result = tested.process(context, metadata);
@@ -653,7 +655,7 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
 
         runCallbackThenFailCommit(commitFailure);
         when(operationManager.startOrReply(context, metadata))
-                .thenReturn(detail(OperationStatus.PROCESSED, false, "replayed"));
+                .thenReturn(detail(OperationStatus.PROCESSED, ResponseState.REPLAYED, "replayed"));
 
         // when / then
         assertThatThrownBy(() -> tested.process(context, metadata))
@@ -673,9 +675,9 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
 
         runCallbackThenFailCommit(commitFailure);
         when(operationManager.startOrReply(context, metadata))
-                .thenReturn(detail(OperationStatus.IN_PROCESS, true, null));
+                .thenReturn(detail(OperationStatus.IN_PROCESS, ResponseState.TRANSIENT, null));
         when(operationManager.complete(KEY, "fresh", TTL))
-                .thenReturn(detail(OperationStatus.PROCESSED, true, "fresh"));
+                .thenReturn(detail(OperationStatus.PROCESSED, ResponseState.TRANSIENT, "fresh"));
 
         // when / then
         assertThatThrownBy(() -> tested.process(context, metadata))
@@ -701,7 +703,7 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
             throw new AssertionError("the callback was expected to throw");
         });
         when(operationManager.startOrReply(context, metadata))
-                .thenReturn(detail(OperationStatus.IN_PROCESS, true, null));
+                .thenReturn(detail(OperationStatus.IN_PROCESS, ResponseState.TRANSIENT, null));
 
         // when / then
         assertThatThrownBy(() -> tested.process(context, metadata))
@@ -739,8 +741,8 @@ class TransactionalBlockingIdempotentProcessorUnitTest {
         return new DefaultOperationContext(RESULT_TYPE, callback, KEY, "fingerprint");
     }
 
-    private OperationDetail detail(OperationStatus status, boolean shouldRecordResponse, String result) {
-        return new DefaultOperationDetail(KEY, status, result, shouldRecordResponse);
+    private OperationDetail detail(OperationStatus status, ResponseState responseState, String result) {
+        return new DefaultOperationDetail(KEY, status, result, responseState);
     }
 
     private static final class RecordingCallback implements BusinessOperationCallback {

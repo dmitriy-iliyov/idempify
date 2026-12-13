@@ -1,5 +1,7 @@
 package io.github.dmitriyiliyov.idempify.core;
 
+import io.github.dmitriyiliyov.idempify.core.response.ResponseState;
+
 import java.util.Objects;
 import java.util.UUID;
 
@@ -7,17 +9,17 @@ public class DefaultOperationDetail implements OperationDetail {
 
     private final UUID idempotencyKey;
     private final OperationStatus status;
-    private final boolean shouldRecordResponse;
+    private final ResponseState responseState;
     private final Object result;
 
     public DefaultOperationDetail(UUID idempotencyKey,
                                   OperationStatus status,
                                   Object result,
-                                  boolean shouldRecordResponse) {
+                                  ResponseState responseState) {
         this.idempotencyKey = Objects.requireNonNull(idempotencyKey, "idempotencyKey cannot be null");
         this.status = Objects.requireNonNull(status, "status cannot be null");
         this.result = result;
-        this.shouldRecordResponse = shouldRecordResponse;
+        this.responseState = responseState;
     }
 
     @Override
@@ -31,13 +33,13 @@ public class DefaultOperationDetail implements OperationDetail {
     }
 
     @Override
-    public boolean shouldRecordResponse() {
-        return shouldRecordResponse;
+    public Object getResult() {
+        return result;
     }
 
     @Override
-    public Object getResult() {
-        return result;
+    public ResponseState getResponseState() {
+        return responseState;
     }
 
     @Override
@@ -45,8 +47,8 @@ public class DefaultOperationDetail implements OperationDetail {
         return "DefaultOperationDetail{" +
                 "idempotencyKey=" + idempotencyKey +
                 ", status=" + status +
-                ", shouldRecordResponse=" + shouldRecordResponse +
                 ", result=" + result +
+                ", responseState=" + responseState +
                 '}';
     }
 }

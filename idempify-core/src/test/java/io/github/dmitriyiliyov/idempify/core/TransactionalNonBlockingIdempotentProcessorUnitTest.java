@@ -2,6 +2,8 @@ package io.github.dmitriyiliyov.idempify.core;
 
 import io.github.dmitriyiliyov.idempify.core.config.ResponseConfig;
 import io.github.dmitriyiliyov.idempify.core.conflict.OperationInProgressException;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseState;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseStateChannel;
 import io.github.dmitriyiliyov.idempify.core.result.ResultType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -25,7 +27,6 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.*;
 
 /**
@@ -46,7 +47,7 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
     @Mock
     private NonBlockingOperationManager manager;
     @Mock
-    private OperationStateChannel stateChannel;
+    private ResponseStateChannel stateChannel;
     @Mock
     private IdempotencyEventListener eventListener;
     @Mock
@@ -124,10 +125,11 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
         // given
         OperationContext context = context(() -> "charged");
         OperationMetadata metadata = metadata(List.of());
-        NonBlockingOperationDetail claimed = detail(OperationStatus.IN_PROCESS, true, null);
+        NonBlockingOperationDetail claimed = recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT);
         SimpleTransactionStatus transaction = givenTransaction();
         givenClaimed(context, metadata, claimed);
-        when(manager.complete(claimed, "charged", TTL)).thenReturn(detail(OperationStatus.PROCESSED, true, "charged"));
+        when(manager.complete(claimed, "charged", TTL))
+                .thenReturn(recordOf(OperationStatus.PROCESSED, "charged", ResponseState.TRANSIENT));
 
         // when
         Object result = tested().process(context, metadata);
@@ -136,7 +138,7 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
         assertThat(result).isEqualTo("charged");
         verify(transactionManager).commit(transaction);
         assertThat(transaction.isRollbackOnly()).isFalse();
-        verify(stateChannel).publish(argThat(OperationState::shouldRecordResponse));
+        verify(stateChannel).publish(ResponseState.TRANSIENT);
         verify(eventListener).onSuccess();
         verify(manager).unlock(KEY, LOCK_TOKEN);
     }
@@ -148,7 +150,7 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
         RecordingCallback callback = new RecordingCallback();
         OperationContext context = context(callback);
         OperationMetadata metadata = metadata(List.of());
-        givenClaimed(context, metadata, detail(OperationStatus.PROCESSED, false, "charged"));
+        givenClaimed(context, metadata, recordOf(OperationStatus.PROCESSED, "charged", ResponseState.REPLAYED));
 
         // when
         Object result = tested().process(context, metadata);
@@ -157,7 +159,7 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
         assertThat(result).isEqualTo("charged");
         assertThat(callback.calls).isZero();
         verifyNoInteractions(transactionManager);
-        verify(stateChannel).publish(argThat(state -> !state.shouldRecordResponse()));
+        verify(stateChannel).publish(ResponseState.REPLAYED);
         verify(eventListener).onDuplicate();
         verify(manager).unlock(KEY, LOCK_TOKEN);
     }
@@ -169,7 +171,8 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
         IllegalStateException kept = new IllegalStateException("card declined");
         OperationContext context = context(new RecordingCallback());
         OperationMetadata metadata = metadata(List.of());
-        givenClaimed(context, metadata, detail(OperationStatus.EXCEPTIONALLY_PROCESSED, false, kept));
+        givenClaimed(context, metadata,
+                recordOf(OperationStatus.EXCEPTIONALLY_PROCESSED, kept, ResponseState.REPLAYED));
 
         // when / then
         assertThatThrownBy(() -> tested().process(context, metadata)).isSameAs(kept);
@@ -233,7 +236,7 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
         // when / then
         assertThatThrownBy(() -> tested().process(context, metadata)).isSameAs(refusal);
         verifyNoInteractions(transactionManager);
-        verify(stateChannel).publish(argThat(state -> !state.shouldRecordResponse()));
+        verify(stateChannel).publish(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         verify(manager, never()).unlock(any(), any());
     }
 
@@ -255,7 +258,7 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
                 .hasCause(disappeared);
         assertThat(callback.calls).isZero();
         verifyNoInteractions(transactionManager);
-        verify(stateChannel).publish(argThat(state -> !state.shouldRecordResponse()));
+        verify(stateChannel).publish(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         verify(manager).unlock(KEY, LOCK_TOKEN);
     }
 
@@ -269,7 +272,7 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
         });
         OperationMetadata metadata = metadata(List.of());
         SimpleTransactionStatus transaction = givenTransaction();
-        givenClaimed(context, metadata, detail(OperationStatus.IN_PROCESS, true, null));
+        givenClaimed(context, metadata, recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT));
 
         // when / then
         assertThatThrownBy(() -> tested().process(context, metadata)).isSameAs(failure);
@@ -277,7 +280,7 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
         verify(manager, never()).complete(any(), any(), any());
         verify(manager).rollback(KEY, LOCK_TOKEN);
         verify(manager, never()).completeExceptionally(any(), any(), any(), any());
-        verify(stateChannel).publish(argThat(state -> !state.shouldRecordResponse()));
+        verify(stateChannel).publish(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         verify(eventListener).onBusinessFailure();
         verify(eventListener, never()).onFailure(any());
         verify(manager, never()).unlock(any(), any());
@@ -293,14 +296,14 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
         });
         OperationMetadata metadata = metadata(List.of(IllegalStateException.class));
         SimpleTransactionStatus transaction = givenTransaction();
-        givenClaimed(context, metadata, detail(OperationStatus.IN_PROCESS, true, null));
+        givenClaimed(context, metadata, recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT));
 
         // when / then
         assertThatThrownBy(() -> tested().process(context, metadata)).isSameAs(failure);
         assertThat(transaction.isRollbackOnly()).isTrue();
         verify(manager).completeExceptionally(context, failure, TTL, LOCK_TOKEN);
         verify(manager, never()).rollback(any(), any());
-        verify(stateChannel).publish(argThat(OperationState::shouldRecordResponse));
+        verify(stateChannel).publish(ResponseState.TRANSIENT);
         verify(eventListener).onExceptionallySuccess();
         verify(eventListener, never()).onBusinessFailure();
         verify(manager).unlock(KEY, LOCK_TOKEN);
@@ -316,7 +319,7 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
         });
         OperationMetadata metadata = metadata(List.of());
         givenTransaction();
-        givenClaimed(context, metadata, detail(OperationStatus.IN_PROCESS, true, null));
+        givenClaimed(context, metadata, recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT));
 
         // when / then
         assertThatThrownBy(() -> tested().process(context, metadata)).isSameAs(refusal);
@@ -337,7 +340,7 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
         });
         OperationMetadata metadata = metadata(List.of());
         givenTransaction();
-        givenClaimed(context, metadata, detail(OperationStatus.IN_PROCESS, true, null));
+        givenClaimed(context, metadata, recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT));
 
         // when / then
         assertThatThrownBy(() -> tested().process(context, metadata)).isSameAs(interruption);
@@ -358,7 +361,7 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
         });
         OperationMetadata metadata = metadata(List.of());
         givenTransaction();
-        givenClaimed(context, metadata, detail(OperationStatus.IN_PROCESS, true, null));
+        givenClaimed(context, metadata, recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT));
 
         // when / then
         assertThatThrownBy(() -> tested().process(context, metadata)).isSameAs(failure);
@@ -374,7 +377,7 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
         // given
         OperationContext context = context(() -> "charged");
         OperationMetadata metadata = metadata(List.of());
-        NonBlockingOperationDetail claimed = detail(OperationStatus.IN_PROCESS, true, null);
+        NonBlockingOperationDetail claimed = recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT);
         SimpleTransactionStatus transaction = givenTransaction();
         givenClaimed(context, metadata, claimed);
         OperationStatusMismatchException mismatch = new OperationStatusMismatchException(KEY, OperationStatus.IN_PROCESS);
@@ -386,7 +389,7 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
                 .hasCause(mismatch);
         verify(transactionManager).rollback(transaction);
         verify(transactionManager, never()).commit(any());
-        verify(stateChannel).publish(argThat(state -> !state.shouldRecordResponse()));
+        verify(stateChannel).publish(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         verify(eventListener, never()).onFailure(any());
         verify(eventListener, never()).onSuccess();
         verify(manager).unlock(KEY, LOCK_TOKEN);
@@ -398,7 +401,7 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
         // given
         OperationContext context = context(() -> "charged");
         OperationMetadata metadata = metadata(List.of());
-        NonBlockingOperationDetail claimed = detail(OperationStatus.IN_PROCESS, true, null);
+        NonBlockingOperationDetail claimed = recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT);
         givenTransaction();
         givenClaimed(context, metadata, claimed);
         OutOfMemoryError error = new OutOfMemoryError("heap exhausted");
@@ -406,7 +409,7 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
 
         // when / then
         assertThatThrownBy(() -> tested().process(context, metadata)).isSameAs(error);
-        verify(stateChannel).publish(argThat(state -> !state.shouldRecordResponse()));
+        verify(stateChannel).publish(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         verify(eventListener, never()).onFailure(any());
         verify(manager).unlock(KEY, LOCK_TOKEN);
     }
@@ -419,7 +422,7 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
         OperationContext context = context(callback);
         OperationMetadata metadata = metadata(List.of());
         CannotCreateTransactionException beginFailure = new CannotCreateTransactionException("begin failed");
-        givenClaimed(context, metadata, detail(OperationStatus.IN_PROCESS, true, null));
+        givenClaimed(context, metadata, recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT));
         when(transactionManager.getTransaction(any())).thenThrow(beginFailure);
 
         // when / then
@@ -428,7 +431,7 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
                 .hasMessageContaining(KEY.toString())
                 .hasCause(beginFailure);
         assertThat(callback.calls).isZero();
-        verify(stateChannel).publish(argThat(state -> !state.shouldRecordResponse()));
+        verify(stateChannel).publish(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         verify(eventListener, never()).onFailure(any());
         verify(manager).unlock(KEY, LOCK_TOKEN);
     }
@@ -439,10 +442,11 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
         // given
         OperationContext context = context(() -> "charged");
         OperationMetadata metadata = metadata(List.of());
-        NonBlockingOperationDetail claimed = detail(OperationStatus.IN_PROCESS, true, null);
+        NonBlockingOperationDetail claimed = recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT);
         givenTransaction();
         givenClaimed(context, metadata, claimed);
-        when(manager.complete(claimed, "charged", TTL)).thenReturn(detail(OperationStatus.PROCESSED, true, "charged"));
+        when(manager.complete(claimed, "charged", TTL))
+                .thenReturn(recordOf(OperationStatus.PROCESSED, "charged", ResponseState.TRANSIENT));
         TransactionSystemException commitFailure = new TransactionSystemException("commit failed");
         doThrow(commitFailure).when(transactionManager).commit(any());
 
@@ -450,7 +454,7 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
         assertThatThrownBy(() -> tested().process(context, metadata))
                 .isExactlyInstanceOf(ResultNotRecordedException.class)
                 .hasCause(commitFailure);
-        verify(stateChannel).publish(argThat(state -> !state.shouldRecordResponse()));
+        verify(stateChannel).publish(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         verify(eventListener, never()).onFailure(any());
         verify(eventListener, never()).onSuccess();
         verify(manager).unlock(KEY, LOCK_TOKEN);
@@ -466,7 +470,7 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
         });
         OperationMetadata metadata = metadata(List.of(Throwable.class));
         givenTransaction();
-        givenClaimed(context, metadata, detail(OperationStatus.IN_PROCESS, true, null));
+        givenClaimed(context, metadata, recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT));
         IllegalStateException storeDown = new IllegalStateException("store down");
         doThrow(storeDown).when(manager).completeExceptionally(any(), any(), any(), any());
 
@@ -476,7 +480,7 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
                 .hasMessageContaining("could not be released or recorded")
                 .hasCause(storeDown)
                 .satisfies(thrown -> assertThat(thrown.getSuppressed()).containsExactly(businessFailure));
-        verify(stateChannel).publish(argThat(state -> !state.shouldRecordResponse()));
+        verify(stateChannel).publish(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         verify(eventListener, never()).onFailure(any());
         verify(eventListener, never()).onExceptionallySuccess();
         verify(manager).unlock(KEY, LOCK_TOKEN);
@@ -492,7 +496,7 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
         });
         OperationMetadata metadata = metadata(List.of());
         givenTransaction();
-        givenClaimed(context, metadata, detail(OperationStatus.IN_PROCESS, true, null));
+        givenClaimed(context, metadata, recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT));
         IllegalStateException storeDown = new IllegalStateException("store down");
         doThrow(storeDown).when(manager).rollback(KEY, LOCK_TOKEN);
 
@@ -500,7 +504,7 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
         assertThatThrownBy(() -> tested().process(context, metadata))
                 .isInstanceOf(FailureNotRecordedException.class)
                 .hasCause(storeDown);
-        verify(stateChannel).publish(argThat(state -> !state.shouldRecordResponse()));
+        verify(stateChannel).publish(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         verify(manager).unlock(KEY, LOCK_TOKEN);
     }
 
@@ -510,10 +514,11 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
         // given
         OperationContext context = context(() -> "charged");
         OperationMetadata metadata = metadata(List.of());
-        NonBlockingOperationDetail claimed = detail(OperationStatus.IN_PROCESS, true, null);
+        NonBlockingOperationDetail claimed = recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT);
         givenTransaction();
         givenClaimed(context, metadata, claimed);
-        when(manager.complete(claimed, "charged", TTL)).thenReturn(detail(OperationStatus.PROCESSED, true, "charged"));
+        when(manager.complete(claimed, "charged", TTL))
+                .thenReturn(recordOf(OperationStatus.PROCESSED, "charged", ResponseState.TRANSIENT));
         doThrow(new IllegalStateException("store down")).when(manager).unlock(KEY, LOCK_TOKEN);
 
         // when
@@ -531,7 +536,8 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
         RecordingCallback callback = new RecordingCallback();
         OperationContext context = context(callback);
         OperationMetadata metadata = metadata(List.of());
-        givenClaimed(context, metadata, detail(OperationStatus.EXCEPTIONALLY_PROCESSED, false, null));
+        givenClaimed(context, metadata,
+                recordOf(OperationStatus.EXCEPTIONALLY_PROCESSED, null, ResponseState.REPLAYED));
 
         // when / then
         assertThatThrownBy(() -> tested().process(context, metadata))
@@ -551,7 +557,8 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
         RecordingCallback callback = new RecordingCallback();
         OperationContext context = context(callback);
         OperationMetadata metadata = metadata(List.of());
-        givenClaimed(context, metadata, detail(OperationStatus.EXCEPTIONALLY_PROCESSED, false, "declined"));
+        givenClaimed(context, metadata,
+                recordOf(OperationStatus.EXCEPTIONALLY_PROCESSED, "declined", ResponseState.REPLAYED));
 
         // when / then
         assertThatThrownBy(() -> tested().process(context, metadata))
@@ -578,7 +585,7 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
                 .responseCacheConfig(null)
                 .build();
         givenTransaction();
-        givenClaimed(context, metadata, detail(OperationStatus.IN_PROCESS, true, null));
+        givenClaimed(context, metadata, recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT));
 
         // when / then
         assertThatThrownBy(() -> tested().process(context, metadata))
@@ -630,10 +637,10 @@ class TransactionalNonBlockingIdempotentProcessorUnitTest {
                 .build();
     }
 
-    private static NonBlockingOperationDetail detail(OperationStatus status,
-                                                     boolean shouldRecordResponse,
-                                                     Object result) {
-        return new DefaultNonBlockingOperationDetail(true, LOCK_TOKEN, KEY, status, result, shouldRecordResponse);
+    private static NonBlockingOperationDetail recordOf(OperationStatus status,
+                                                       Object result,
+                                                       ResponseState responseState) {
+        return new DefaultNonBlockingOperationDetail(true, LOCK_TOKEN, KEY, status, result, responseState);
     }
 
     private static final class RecordingCallback implements BusinessOperationCallback {

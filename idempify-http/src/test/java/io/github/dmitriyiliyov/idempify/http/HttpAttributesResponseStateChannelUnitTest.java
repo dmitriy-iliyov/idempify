@@ -1,6 +1,6 @@
 package io.github.dmitriyiliyov.idempify.http;
 
-import io.github.dmitriyiliyov.idempify.core.OperationState;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseState;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -16,13 +16,13 @@ import java.util.Collections;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-class HttpAttributesOperationStateChannelUnitTest {
+class HttpAttributesResponseStateChannelUnitTest {
 
     private static final Instant EXPIRES_AT = Instant.parse("2026-08-09T12:05:00Z");
     private static final String ATTRIBUTE_NAME =
-            HttpAttributesOperationStateChannel.class.getName() + ".IDEMPOTENT_OPERATION_STATE";
+            HttpAttributesResponseStateChannel.class.getName() + ".IDEMPOTENT_OPERATION_RESPONSE_STATE";
 
-    private final HttpAttributesOperationStateChannel tested = new HttpAttributesOperationStateChannel();
+    private final HttpAttributesResponseStateChannel tested = new HttpAttributesResponseStateChannel();
 
     @AfterEach
     void tearDown() {
@@ -36,7 +36,7 @@ class HttpAttributesOperationStateChannelUnitTest {
         bindRequest();
 
         // when
-        OperationState result = tested.consume();
+        ResponseState result = tested.consume();
 
         // then
         assertThat(result).isNull();
@@ -47,15 +47,14 @@ class HttpAttributesOperationStateChannelUnitTest {
     void consume_afterPublish_shouldReturnPublishedState() {
         // given
         bindRequest();
-        OperationState published = TestOperationState.of(true);
+        ResponseState published = ResponseState.TRANSIENT;
 
         // when
         tested.publish(published);
-        OperationState result = tested.consume();
+        ResponseState result = tested.consume();
 
         // then
         assertThat(result).isSameAs(published);
-        assertThat(result.shouldRecordResponse()).isTrue();
     }
 
     @Test
@@ -63,10 +62,10 @@ class HttpAttributesOperationStateChannelUnitTest {
     void publish_whenStateWasAlreadyPublished_shouldReplaceIt() {
         // given
         bindRequest();
-        OperationState last = TestOperationState.of(false);
+        ResponseState last = ResponseState.REPLAYED;
 
         // when
-        tested.publish(TestOperationState.of(true));
+        tested.publish(ResponseState.TRANSIENT);
         tested.publish(last);
 
         // then
@@ -78,7 +77,7 @@ class HttpAttributesOperationStateChannelUnitTest {
     void publish_shouldKeepStateOnRequestItselfRatherThanOnThread() {
         // given
         MockHttpServletRequest request = bindRequest();
-        OperationState published = TestOperationState.of(true);
+        ResponseState published = ResponseState.TRANSIENT;
 
         // when
         tested.publish(published);
@@ -94,12 +93,12 @@ class HttpAttributesOperationStateChannelUnitTest {
         MockHttpServletRequest request = bindRequest();
 
         // when
-        tested.publish(TestOperationState.of(true));
+        tested.publish(ResponseState.TRANSIENT);
 
         // then
         assertThat(Collections.list(request.getAttributeNames()))
                 .allSatisfy(name -> assertThat(name)
-                        .startsWith(HttpAttributesOperationStateChannel.class.getName()));
+                        .startsWith(HttpAttributesResponseStateChannel.class.getName()));
     }
 
     @Test
@@ -107,11 +106,11 @@ class HttpAttributesOperationStateChannelUnitTest {
     void consume_whenCalledTwice_shouldReturnNullSecondTime() {
         // given
         bindRequest();
-        tested.publish(TestOperationState.of(true));
+        tested.publish(ResponseState.TRANSIENT);
 
         // when
-        OperationState first = tested.consume();
-        OperationState second = tested.consume();
+        ResponseState first = tested.consume();
+        ResponseState second = tested.consume();
 
         // then
         assertThat(first).isNotNull();
@@ -123,7 +122,7 @@ class HttpAttributesOperationStateChannelUnitTest {
     void consume_shouldTakeStateOffRequestInsteadOfLeavingItThere() {
         // given
         MockHttpServletRequest request = bindRequest();
-        tested.publish(TestOperationState.of(true));
+        tested.publish(ResponseState.TRANSIENT);
 
         // when
         tested.consume();
@@ -137,7 +136,7 @@ class HttpAttributesOperationStateChannelUnitTest {
     void consume_whenAnotherRequestIsBound_shouldNotSeeStateOfPreviousOne() {
         // given
         bindRequest();
-        tested.publish(TestOperationState.of(true));
+        tested.publish(ResponseState.TRANSIENT);
 
         // when
         bindRequest();
@@ -153,7 +152,7 @@ class HttpAttributesOperationStateChannelUnitTest {
         RequestContextHolder.resetRequestAttributes();
 
         // when / then
-        assertThatThrownBy(() -> tested.publish(TestOperationState.of(true)))
+        assertThatThrownBy(() -> tested.publish(ResponseState.TRANSIENT))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("No HTTP request is bound to the current thread");
     }
@@ -177,7 +176,7 @@ class HttpAttributesOperationStateChannelUnitTest {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/payments");
         ServletRequestAttributes attributes = new ServletRequestAttributes(request);
         RequestContextHolder.setRequestAttributes(attributes);
-        tested.publish(TestOperationState.of(true));
+        tested.publish(ResponseState.TRANSIENT);
         attributes.requestCompleted();
 
         // when / then
@@ -193,7 +192,7 @@ class HttpAttributesOperationStateChannelUnitTest {
         RequestAttributes attributes = RequestContextHolder.getRequestAttributes();
 
         // when
-        tested.publish(TestOperationState.of(true));
+        tested.publish(ResponseState.TRANSIENT);
 
         // then
         assertThat(attributes.getAttribute(ATTRIBUTE_NAME, RequestAttributes.SCOPE_SESSION)).isNull();

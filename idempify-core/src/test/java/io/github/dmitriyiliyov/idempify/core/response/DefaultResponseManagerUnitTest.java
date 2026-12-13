@@ -1,5 +1,6 @@
 package io.github.dmitriyiliyov.idempify.core.response;
 
+import io.github.dmitriyiliyov.idempify.core.OperationStatus;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -24,6 +25,7 @@ import static org.mockito.Mockito.*;
 class DefaultResponseManagerUnitTest {
 
     private static final UUID KEY = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+    private static final String FAILURE = "java.lang.IllegalStateException";
     private static final long REMAINING_MILLIS = Duration.ofHours(1).toMillis();
 
     @Mock
@@ -68,17 +70,17 @@ class DefaultResponseManagerUnitTest {
         when(serializer.serialize(response)).thenReturn("raw-response");
 
         // when
-        tested().save(KEY, response);
+        tested().save(KEY, FAILURE, response);
 
         // then
-        verify(repository).save(KEY, "raw-response");
+        verify(repository).save(KEY, FAILURE, "raw-response", OperationStatus.PROCESSED_STATUSES);
     }
 
     @Test
     @DisplayName("UT save() when the key is null should write nothing")
     void save_whenKeyIsNull_shouldWriteNothing() {
         // when
-        tested().save(null, response());
+        tested().save(null, null, response());
 
         // then
         verifyNoInteractions(repository, serializer);
@@ -88,7 +90,42 @@ class DefaultResponseManagerUnitTest {
     @DisplayName("UT save() when there is no response should write nothing")
     void save_whenThereIsNoResponse_shouldWriteNothing() {
         // when
-        tested().save(KEY, null);
+        tested().save(KEY, null, null);
+
+        // then
+        verifyNoInteractions(repository, serializer);
+    }
+
+    @Test
+    @DisplayName("UT saveIfAbsent() should offer the serialized response to the repository without overwriting the record")
+    void saveIfAbsent_shouldOfferSerializedResponseToRepositoryWithoutOverwritingRecord() {
+        // given
+        Response response = response();
+        when(serializer.serialize(response)).thenReturn("raw-response");
+
+        // when
+        tested().saveIfAbsent(KEY, FAILURE, response);
+
+        // then
+        verify(repository).saveIfAbsent(KEY, FAILURE, "raw-response", OperationStatus.PROCESSED_STATUSES);
+        verifyNoMoreInteractions(repository);
+    }
+
+    @Test
+    @DisplayName("UT saveIfAbsent() when the key is null should write nothing")
+    void saveIfAbsent_whenKeyIsNull_shouldWriteNothing() {
+        // when
+        tested().saveIfAbsent(null, null, response());
+
+        // then
+        verifyNoInteractions(repository, serializer);
+    }
+
+    @Test
+    @DisplayName("UT saveIfAbsent() when there is no response should write nothing")
+    void saveIfAbsent_whenThereIsNoResponse_shouldWriteNothing() {
+        // when
+        tested().saveIfAbsent(KEY, null, null);
 
         // then
         verifyNoInteractions(repository, serializer);

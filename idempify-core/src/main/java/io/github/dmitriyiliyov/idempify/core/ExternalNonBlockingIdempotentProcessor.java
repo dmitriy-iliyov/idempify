@@ -1,5 +1,8 @@
 package io.github.dmitriyiliyov.idempify.core;
 
+import io.github.dmitriyiliyov.idempify.core.response.ResponseState;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseStateChannel;
+
 /**
  * Runs {@link ProcessorType#EXTERNAL_NON_BLOCKING}: the business method runs outside any transaction of the
  * library, so its effect stays whatever happens to the record, and the outcome is written after it returns -
@@ -14,7 +17,7 @@ package io.github.dmitriyiliyov.idempify.core;
 public class ExternalNonBlockingIdempotentProcessor extends AbstractNonBlockingIdempotentProcessor {
 
     public ExternalNonBlockingIdempotentProcessor(NonBlockingOperationManager manager,
-                                                  OperationStateChannel stateChannel,
+                                                  ResponseStateChannel stateChannel,
                                                   IdempotencyEventListener eventListener) {
         super(manager, stateChannel, eventListener);
     }
@@ -24,7 +27,7 @@ public class ExternalNonBlockingIdempotentProcessor extends AbstractNonBlockingI
         isTransactionExists();
 
         NonBlockingOperationDetail detail = null;
-        boolean shouldRecordResponse = true;
+        ResponseState responseState = ResponseState.TRANSIENT;
         boolean shouldUnlock = true;
         boolean wasOperationExceptionally = false;
 
@@ -41,11 +44,11 @@ public class ExternalNonBlockingIdempotentProcessor extends AbstractNonBlockingI
                 } catch (Throwable t) {
                     wasOperationExceptionally = true;
                     try {
-                        shouldRecordResponse = guardBusinessFailure(
+                        responseState = guardBusinessFailure(
                                 t, context, metadata, lockDetail.getLockToken(), progress
                         );
                     } catch (Throwable th) {
-                        shouldRecordResponse = false;
+                        responseState = ResponseState.ABSENT_DUE_TO_EXCEPTION;
                         shouldUnlock = false;
                         throw th;
                     }
@@ -56,7 +59,7 @@ public class ExternalNonBlockingIdempotentProcessor extends AbstractNonBlockingI
                     detail = manager.complete(detail, result, metadata.getTtl());
                     eventListener.onSuccess();
                 } catch (Throwable t) {
-                    shouldRecordResponse = false;
+                    responseState = ResponseState.ABSENT_DUE_TO_EXCEPTION;
                     shouldUnlock = false;
                     if (t instanceof Exception e) {
                         throw new ResultNotRecordedException(context.getIdempotencyKey(), e);
@@ -79,7 +82,7 @@ public class ExternalNonBlockingIdempotentProcessor extends AbstractNonBlockingI
                     ? new ResultNotRecordedException(context.getIdempotencyKey(), t)
                     : new EarlyFailureException(context.getIdempotencyKey(), t);
         } finally {
-            publishState(detail, shouldRecordResponse);
+            publishState(detail, responseState);
             if (lockDetail.isAcquired() && shouldUnlock) {
                 unlock(context, lockDetail, progress);
             }

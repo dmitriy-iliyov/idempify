@@ -1,5 +1,6 @@
 package io.github.dmitriyiliyov.idempify.core;
 
+import io.github.dmitriyiliyov.idempify.core.response.ResponseState;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -76,7 +77,7 @@ class ExternalNonBlockingProcessorComponentTest extends AbstractNonBlockingProce
             assertThat(row.status()).isEqualTo(OperationStatus.IN_PROCESS);
             assertThat(row.lockToken()).isNotNull();
         });
-        assertThat(channel.consume().shouldRecordResponse()).isFalse();
+        assertThat(channel.consume()).isEqualTo(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         assertThat(eventListener.exceptions).isZero();
         assertThat(eventListener.exceptionallySuccesses).isZero();
         assertThat(eventListener.failures).containsExactly(FailureType.OUTCOME_NOT_RECORDED);
@@ -96,7 +97,7 @@ class ExternalNonBlockingProcessorComponentTest extends AbstractNonBlockingProce
                 .hasCause(storeDown);
 
         assertThat(repository.row(KEY).orElseThrow().lockToken()).isNotNull();
-        assertThat(channel.consume().shouldRecordResponse()).isFalse();
+        assertThat(channel.consume()).isEqualTo(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         assertThat(eventListener.exceptions).isZero();
         assertThat(eventListener.failures).containsExactly(FailureType.OUTCOME_NOT_RECORDED);
     }

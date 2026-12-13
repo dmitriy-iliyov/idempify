@@ -1,5 +1,6 @@
 package io.github.dmitriyiliyov.idempify.core.cache;
 
+import io.github.dmitriyiliyov.idempify.core.OperationStatus;
 import io.github.dmitriyiliyov.idempify.core.response.AbstractResponseRepositoryDecorator;
 import io.github.dmitriyiliyov.idempify.core.response.DefaultRawResponseContainer;
 import io.github.dmitriyiliyov.idempify.core.response.RawResponseContainer;
@@ -18,6 +19,9 @@ import java.util.*;
  * The store says how long a record has left, not when it ends, so the copy keeps a deadline of its own - the
  * remaining time laid onto the local clock at the moment of caching - and hands out a container whose remaining
  * time is counted down from it. The local clock only ever measures a duration here, never meets the store's.
+ * <p>
+ * The response of a repeat, written by {@link #saveIfAbsent}, is not cached: the original may still be on its way
+ * to the record. The next lookup caches whatever the record carries by then.
  */
 public class InMemoryCacheResponseRepositoryDecorator extends AbstractResponseRepositoryDecorator {
 
@@ -40,8 +44,9 @@ public class InMemoryCacheResponseRepositoryDecorator extends AbstractResponseRe
     }
 
     @Override
-    public RawResponseContainer save(UUID idempotencyKey, String response) {
-        RawResponseContainer saved = super.save(idempotencyKey, response);
+    public RawResponseContainer save(UUID idempotencyKey, String exceptionClassName, String response,
+                                     Set<OperationStatus> onStatuses) {
+        RawResponseContainer saved = super.save(idempotencyKey, exceptionClassName, response, onStatuses);
         if (idempotencyKey != null) {
             synchronized (lock) {
                 cache(idempotencyKey, saved);
