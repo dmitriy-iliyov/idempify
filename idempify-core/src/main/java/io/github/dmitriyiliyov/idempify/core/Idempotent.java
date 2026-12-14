@@ -47,5 +47,16 @@ public @interface Idempotent {
 
     Toggle useRecordFor() default Toggle.UNSELECTED;
 
+    /**
+     * Failures of the business method, subclasses included, that are kept on the record and thrown to every repeat
+     * until the record expires; any other failure releases the key.
+     * <p>
+     * A failure is recorded after the business method has failed and, under
+     * {@link ProcessorType#TRANSACTIONAL_NON_BLOCKING}, after its transaction has rolled back. If that write does
+     * not happen - the process died, the store was unreachable, the lease ran out - the failure is lost, and a
+     * repeat may run the operation again with a different outcome. The caller of the failed attempt is not given the
+     * failure as an answer in that case. Under the transactional processor a refusal returned as a value has no
+     * such gap: it commits together with whatever the business method wrote.
+     */
     Class<? extends Throwable> [] recordFor() default {};
 }
