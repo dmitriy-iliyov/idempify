@@ -3,7 +3,6 @@ package io.github.dmitriyiliyov.idempify.http;
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -11,6 +10,8 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -225,7 +226,6 @@ class ContentCachingRequestWrapperUnitTest {
 
     // the body is drained in the constructor, so a container that parses form parameters lazily finds nothing
     @Test
-    @Disabled("S8")
     @DisplayName("UT getParameter() when the request is a form one should still return its parameters")
     void getParameter_whenRequestIsFormOne_shouldStillReturnItsParameters() {
         // given
@@ -236,6 +236,116 @@ class ContentCachingRequestWrapperUnitTest {
 
         // then
         assertThat(result).isEqualTo("10");
+    }
+
+    @Test
+    @DisplayName("UT getParameterValues() when a name is repeated in the form should return every decoded value")
+    void getParameterValues_whenNameIsRepeatedInForm_shouldReturnEveryDecodedValue() {
+        // given
+        ContentCachingRequestWrapper tested = new ContentCachingRequestWrapper(
+                formRequest("item=caf%C3%A9+noir&item=a%26b&&empty=&flag&=nameless"));
+
+        // when / then
+        assertThat(tested.getParameterValues("item")).containsExactly("café noir", "a&b");
+        assertThat(tested.getParameterValues("empty")).containsExactly("");
+        assertThat(tested.getParameterValues("flag")).containsExactly("");
+        assertThat(tested.getParameterValues("absent")).isNull();
+        assertThat(tested.getParameter("absent")).isNull();
+        assertThat(Collections.list(tested.getParameterNames())).containsExactly("item", "empty", "flag");
+    }
+
+    @Test
+    @DisplayName("UT getParameterMap() when a name is in both the query and the form should put the query value first")
+    void getParameterMap_whenNameIsInBothQueryAndForm_shouldPutQueryValueFirst() {
+        // given
+        MockHttpServletRequest request = formRequest("tag=body&amount=10");
+        request.setQueryString("tag=query&page=1");
+        request.setParameter("tag", "query");
+        request.setParameter("page", "1");
+        ContentCachingRequestWrapper tested = new ContentCachingRequestWrapper(request);
+
+        // when
+        Map<String, String[]> result = tested.getParameterMap();
+
+        // then
+        assertThat(result).containsOnlyKeys("tag", "page", "amount");
+        assertThat(result.get("tag")).containsExactly("query", "body");
+        assertThat(result.get("page")).containsExactly("1");
+        assertThat(result.get("amount")).containsExactly("10");
+    }
+
+    @Test
+    @DisplayName("UT getParameterValues() when the original request already parsed the form should not repeat its values")
+    void getParameterValues_whenOriginalRequestAlreadyParsedForm_shouldNotRepeatItsValues() {
+        // given - what MockMvc builds out of form content
+        MockHttpServletRequest request = formRequest("amount=10");
+        request.setParameter("amount", "10");
+        ContentCachingRequestWrapper tested = new ContentCachingRequestWrapper(request);
+
+        // when
+        String [] result = tested.getParameterValues("amount");
+
+        // then
+        assertThat(result).containsExactly("10");
+    }
+
+    @Test
+    @DisplayName("UT getParameterMap() when a form value is not decodable should leave only that parameter out")
+    void getParameterMap_whenFormValueIsNotDecodable_shouldLeaveOnlyThatParameterOut() {
+        // given
+        ContentCachingRequestWrapper tested = new ContentCachingRequestWrapper(formRequest("amount=10&note=%zz"));
+
+        // when
+        Map<String, String[]> result = tested.getParameterMap();
+
+        // then
+        assertThat(result).containsOnlyKeys("amount");
+    }
+
+    @Test
+    @DisplayName("UT getParameterMap() when the body is not a form should return the parameters of the original request")
+    void getParameterMap_whenBodyIsNotForm_shouldReturnParametersOfOriginalRequest() {
+        // given
+        MockHttpServletRequest request = request("a=1".getBytes(StandardCharsets.UTF_8));
+        request.setParameter("page", "1");
+        ContentCachingRequestWrapper tested = new ContentCachingRequestWrapper(request);
+
+        // when
+        Map<String, String[]> result = tested.getParameterMap();
+
+        // then
+        assertThat(result).containsOnlyKeys("page");
+    }
+
+    @Test
+    @DisplayName("UT getParameter() when the body is not a form should ask the original request")
+    void getParameter_whenBodyIsNotForm_shouldAskOriginalRequest() throws IOException {
+        // given
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getInputStream()).thenReturn(request(BODY).getInputStream());
+        when(request.getContentType()).thenReturn("application/json");
+        when(request.getParameter("page")).thenReturn("1");
+        ContentCachingRequestWrapper tested = new ContentCachingRequestWrapper(request);
+
+        // when
+        String result = tested.getParameter("page");
+
+        // then
+        assertThat(result).isEqualTo("1");
+    }
+
+    @Test
+    @DisplayName("UT getInputStream() when the parameters of a form were read should still return the body")
+    void getInputStream_whenParametersOfFormWereRead_shouldStillReturnBody() throws IOException {
+        // given
+        ContentCachingRequestWrapper tested = new ContentCachingRequestWrapper(formRequest("amount=10"));
+        tested.getParameterMap();
+
+        // when
+        byte [] result = tested.getInputStream().readAllBytes();
+
+        // then
+        assertThat(result).isEqualTo("amount=10".getBytes(StandardCharsets.UTF_8));
     }
 
     /**
