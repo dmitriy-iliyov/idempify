@@ -1,5 +1,7 @@
 package io.github.dmitriyiliyov.idempify.core.cache;
 
+import io.github.dmitriyiliyov.idempify.core.OperationStatus;
+import io.github.dmitriyiliyov.idempify.core.OperationStatusMismatchException;
 import io.github.dmitriyiliyov.idempify.core.TestClock;
 import io.github.dmitriyiliyov.idempify.core.response.DefaultRawResponseContainer;
 import io.github.dmitriyiliyov.idempify.core.response.RawResponseContainer;
@@ -238,7 +240,7 @@ class InMemoryCacheResponseRepositoryDecoratorUnitTest {
         ResponseRepository tested = cache(repository, 10);
 
         // when
-        RawResponseContainer result = tested.save(KEY, "raw-response");
+        RawResponseContainer result = tested.save(KEY, null, "raw-response", OperationStatus.PROCESSED_STATUSES);
 
         // then
         assertThat(result.getResponse()).isEqualTo("raw-response");
@@ -253,7 +255,7 @@ class InMemoryCacheResponseRepositoryDecoratorUnitTest {
         ResponseRepository tested = cache(repository, 10);
 
         // when
-        tested.save(KEY, "raw-response");
+        tested.save(KEY, null, "raw-response", OperationStatus.PROCESSED_STATUSES);
         Optional<RawResponseContainer> result = tested.findByIdempotencyKey(KEY);
 
         // then
@@ -271,10 +273,46 @@ class InMemoryCacheResponseRepositoryDecoratorUnitTest {
         ResponseRepository tested = cache(repository, 10);
 
         // when
-        tested.save(null, "raw-response");
+        tested.save(null, null, "raw-response", OperationStatus.PROCESSED_STATUSES);
 
         // then
         assertThat(repository.saves).containsExactly((UUID) null);
+    }
+
+    @Test
+    @DisplayName("UT saveIfAbsent() when the record has no response should write through and leave remembering it to the next lookup")
+    void saveIfAbsent_whenRecordHasNoResponse_shouldWriteThroughAndLeaveRememberingItToNextLookup() {
+        // given
+        RecordingRepository repository = repository(Map.of(KEY, completedWithoutResponse()));
+        ResponseRepository tested = cache(repository, 10);
+
+        // when
+        RawResponseContainer filled = tested.saveIfAbsent(KEY, null, "replayed-response", OperationStatus.PROCESSED_STATUSES);
+        Optional<RawResponseContainer> first = tested.findByIdempotencyKey(KEY);
+        Optional<RawResponseContainer> second = tested.findByIdempotencyKey(KEY);
+
+        // then
+        assertThat(filled.getResponse()).isEqualTo("replayed-response");
+        assertThat(first).contains(filled);
+        assertThat(second).hasValueSatisfying(container ->
+                assertThat(container.getResponse()).isEqualTo("replayed-response"));
+        assertThat(repository.lookups).containsExactly(KEY);
+        assertThat(listener.misses).isEqualTo(1);
+        assertThat(listener.hits).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("UT saveIfAbsent() when the record already has a response should hand back the kept one")
+    void saveIfAbsent_whenRecordAlreadyHasResponse_shouldHandBackKeptOne() {
+        // given
+        RawResponseContainer stored = answered();
+        ResponseRepository tested = cache(repository(Map.of(KEY, stored)), 10);
+
+        // when
+        RawResponseContainer result = tested.saveIfAbsent(KEY, null, "replayed-response", OperationStatus.PROCESSED_STATUSES);
+
+        // then
+        assertThat(result).isSameAs(stored);
     }
 
     private ResponseRepository cache(ResponseRepository repository, int capacity) {
@@ -291,6 +329,10 @@ class InMemoryCacheResponseRepositoryDecoratorUnitTest {
 
     private static RawResponseContainer answered() {
         return new DefaultRawResponseContainer("raw-response", "fingerprint", TTL.toMillis());
+    }
+
+    private static RawResponseContainer completedWithoutResponse() {
+        return new DefaultRawResponseContainer(null, "fingerprint", TTL.toMillis());
     }
 
     private static RawResponseContainer claimed() {
@@ -316,12 +358,33 @@ class InMemoryCacheResponseRepositoryDecoratorUnitTest {
         }
 
         @Override
-        public RawResponseContainer save(UUID idempotencyKey, String response) {
+        public RawResponseContainer save(UUID idempotencyKey, String exceptionClassName, String response,
+                                         Set<OperationStatus> onStatuses) {
             saves.add(idempotencyKey);
             RawResponseContainer saved =
                     new DefaultRawResponseContainer(response, "fingerprint", TTL.toMillis());
             byKey.put(idempotencyKey, saved);
             return saved;
+        }
+
+        @Override
+        public RawResponseContainer saveIfAbsent(UUID idempotencyKey, String exceptionClassName, String response,
+                                                 Set<OperationStatus> onStatuses) {
+            RawResponseContainer stored = byKey.get(idempotencyKey);
+            if (stored == null) {
+                throw new OperationStatusMismatchException(
+                        "Operation (idempotencyKey=%s) has no completed record".formatted(idempotencyKey));
+            }
+            if (stored.getResponse() != null) {
+                return stored;
+            }
+            RawResponseContainer filled = new DefaultRawResponseContainer(
+                    response,
+                    stored.getFingerprint(),
+                    stored.getRemainingMillis()
+            );
+            byKey.put(idempotencyKey, filled);
+            return filled;
         }
 
         @Override

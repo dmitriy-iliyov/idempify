@@ -205,7 +205,7 @@ public class IdempifyCoreAutoConfiguration {
     public TypeAwareIdempotentProcessor idempifyTransactionalBlockingTypeAwareIdempotentProcessor(
             TransactionTemplate transactionTemplate,
             BlockingOperationManager manager,
-            OperationStateChannel channel,
+            ResponseStateChannel channel,
             IdempotencyEventListener eventListener
     ) {
         return new TransactionalBlockingIdempotentProcessor(transactionTemplate, manager, channel, eventListener);
@@ -262,7 +262,7 @@ public class IdempifyCoreAutoConfiguration {
     @ProvidesProcessorType(type = ProcessorType.TRANSACTIONAL_NON_BLOCKING)
     public TypeAwareIdempotentProcessor idempifyTransactionalNonBlockingTypeAwareIdempotentProcessor(
             NonBlockingOperationManager manager,
-            OperationStateChannel channel,
+            ResponseStateChannel channel,
             IdempotencyEventListener eventListener,
             TransactionTemplate transactionTemplate
     ) {
@@ -274,20 +274,28 @@ public class IdempifyCoreAutoConfiguration {
     @ProvidesProcessorType(type = ProcessorType.EXTERNAL_NON_BLOCKING)
     public TypeAwareIdempotentProcessor idempifyExternalNonBlockingTypeAwareIdempotentProcessor(
             NonBlockingOperationManager manager,
-            OperationStateChannel channel,
+            ResponseStateChannel channel,
             IdempotencyEventListener eventListener
     ) {
         return new ExternalNonBlockingIdempotentProcessor(manager, channel, eventListener);
     }
 
-    @Primary
     @Bean(IdempifyDefaults.DELEGATING_PROCESSOR_BEAN_NAME)
     @ConditionalOnMissingBean(name = IdempifyDefaults.DELEGATING_PROCESSOR_BEAN_NAME)
-    public IdempotentProcessor idempifyDelegatingIdempotentProcessor(List<TypeAwareIdempotentProcessor> processors,
-                                                                     IdempotencyEventListener eventListener) {
-        return new FailureObservingIdempotentProcessorDecorator(
-                new DelegatingIdempotentProcessor(processors),
-                eventListener
+    public IdempotentProcessor idempifyDelegatingIdempotentProcessor(List<TypeAwareIdempotentProcessor> processors) {
+        return new DelegatingIdempotentProcessor(processors);
+    }
+
+    @Primary
+    @Bean(IdempifyDefaults.PROCESSOR_BEAN_NAME)
+    @ConditionalOnMissingBean(name = IdempifyDefaults.PROCESSOR_BEAN_NAME)
+    public IdempotentProcessor idempifyIdempotentProcessor(@Qualifier(IdempifyDefaults.DELEGATING_PROCESSOR_BEAN_NAME)
+                                                           IdempotentProcessor delegatingIdempotentProcessor,
+                                                           IdempotencyEventListener eventListener) {
+        return new LoggingIdempotentProcessorDecorator(
+                new FailureObservingIdempotentProcessorDecorator(
+                        delegatingIdempotentProcessor, eventListener
+                )
         );
     }
 

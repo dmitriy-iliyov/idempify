@@ -6,7 +6,9 @@ import ch.qos.logback.core.AppenderBase;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
-import io.github.dmitriyiliyov.idempify.core.*;
+import io.github.dmitriyiliyov.idempify.core.IdempotencyKeyException;
+import io.github.dmitriyiliyov.idempify.core.OperationMetadata;
+import io.github.dmitriyiliyov.idempify.core.OperationStatusMismatchException;
 import io.github.dmitriyiliyov.idempify.core.config.IdempifyDefaults;
 import io.github.dmitriyiliyov.idempify.core.config.ResponseConfig;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.EmptyRequestBodyException;
@@ -15,10 +17,7 @@ import io.github.dmitriyiliyov.idempify.core.fingerprint.FingerprintMismatchExce
 import io.github.dmitriyiliyov.idempify.core.fingerprint.FingerprintPolicy;
 import io.github.dmitriyiliyov.idempify.core.request.KeyExtractor;
 import io.github.dmitriyiliyov.idempify.core.request.RequestContext;
-import io.github.dmitriyiliyov.idempify.core.response.DefaultResponse;
-import io.github.dmitriyiliyov.idempify.core.response.DefaultResponseContainer;
-import io.github.dmitriyiliyov.idempify.core.response.Response;
-import io.github.dmitriyiliyov.idempify.core.response.ResponseManager;
+import io.github.dmitriyiliyov.idempify.core.response.*;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.ServletRequest;
@@ -52,8 +51,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -91,7 +89,7 @@ class OperationResponseFilterUnitTest {
      */
     private final ObjectMapper mapper = Jackson2ObjectMapperBuilder.json().build();
     private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
-    private final RecordingOperationStateChannel channel = new RecordingOperationStateChannel();
+    private final RecordingResponseStateChannel channel = new RecordingResponseStateChannel();
     private final MockHttpServletRequest request = request(BODY);
     private final MockHttpServletResponse response = new MockHttpServletResponse();
 
@@ -317,7 +315,7 @@ class OperationResponseFilterUnitTest {
         assertThat(response.getContentType()).isEqualTo("application/json");
         assertThat(response.getContentLength()).isEqualTo(body.length);
         assertThat(response.getContentAsByteArray()).isEqualTo(body);
-        verify(responseManager, never()).save(any(), any());
+        verifyNothingRecorded();
         verifyNoInteractions(fingerprintMatcher);
     }
 
@@ -492,7 +490,7 @@ class OperationResponseFilterUnitTest {
         assertThat(problem.get("instance").asText()).isEqualTo(URI);
         assertThat(problem.get("idempotencyKey").asText()).isEqualTo(KEY.toString());
         assertThat(mapper.treeToValue(problem.get("timestamp"), Instant.class)).isEqualTo(NOW);
-        verify(responseManager, never()).save(any(), any());
+        verifyNothingRecorded();
     }
 
     @Test
@@ -620,7 +618,7 @@ class OperationResponseFilterUnitTest {
         assertThat(problem.get("status").asInt()).isEqualTo(422);
         assertThat(problem.get("instance").asText()).isEqualTo(URI);
         assertThat(problem.get("idempotencyKey").asText()).isEqualTo(KEY.toString());
-        verify(responseManager, never()).save(any(), any());
+        verifyNothingRecorded();
     }
 
     @Test
@@ -647,7 +645,7 @@ class OperationResponseFilterUnitTest {
         JsonNode problem = problem();
         assertThat(problem.get("type").asText()).isEqualTo(ProblemTypes.FINGERPRINT_POLICY_BROKEN.toString());
         assertThat(problem.get("idempotencyKey").asText()).isEqualTo(KEY.toString());
-        verify(responseManager, never()).save(any(), any());
+        verifyNothingRecorded();
     }
 
     @Test
@@ -708,7 +706,7 @@ class OperationResponseFilterUnitTest {
         tested.doFilter(request, response, chain);
 
         // then
-        verify(responseManager).save(eq(KEY), any(Response.class));
+        verify(responseManager).save(eq(KEY), isNull(), any(Response.class));
     }
 
     @Test
@@ -718,6 +716,7 @@ class OperationResponseFilterUnitTest {
         byte [] body = "{\"status\":\"paid\"}".getBytes(StandardCharsets.UTF_8);
         givenIdempotentUri(metadata().build());
         givenExtractedKey();
+        recordFilterLog();
         RecordingFilterChain chain = respondingChain(201, "application/json", body);
 
         // when
@@ -726,12 +725,13 @@ class OperationResponseFilterUnitTest {
         // then
         assertThat(response.getStatus()).isEqualTo(201);
         assertThat(response.getContentAsByteArray()).isEqualTo(body);
-        verify(responseManager, never()).save(any(), any());
+        verifyNothingRecorded();
+        assertThat(logAppender.messagesAt(Level.ERROR)).isEmpty();
     }
 
     @Test
-    @DisplayName("UT doFilter() when the operation was replayed from the repository should store nothing")
-    void doFilter_whenOperationWasReplayedFromRepository_shouldStoreNothing() throws Exception {
+    @DisplayName("UT doFilter() when the operation was replayed from the repository should only fill a record that has no response")
+    void doFilter_whenOperationWasReplayedFromRepository_shouldOnlyFillRecordThatHasNoResponse() throws Exception {
         // given
         byte [] body = "{\"status\":\"paid\"}".getBytes(StandardCharsets.UTF_8);
         givenIdempotentUri(metadata().build());
@@ -744,7 +744,69 @@ class OperationResponseFilterUnitTest {
 
         // then
         assertThat(response.getContentAsByteArray()).isEqualTo(body);
-        verify(responseManager, never()).save(any(), any());
+        ArgumentCaptor<Response> filled = ArgumentCaptor.forClass(Response.class);
+        verify(responseManager).saveIfAbsent(eq(KEY), isNull(), filled.capture());
+        assertThat(filled.getValue().getStatus()).isEqualTo(201);
+        assertThat(filled.getValue().getBody()).isEqualTo(body);
+        verify(responseManager, never()).save(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("UT doFilter() when this request ran the operation should overwrite whatever the record holds")
+    void doFilter_whenThisRequestRanOperation_shouldOverwriteWhateverRecordHolds() throws Exception {
+        // given
+        givenIdempotentUri(metadata().build());
+        givenExtractedKey();
+        channel.publish(ResponseState.TRANSIENT);
+        RecordingFilterChain chain = respondingChain(201, "application/json", "{}".getBytes(StandardCharsets.UTF_8));
+
+        // when
+        tested.doFilter(request, response, chain);
+
+        // then
+        assertThat(savedResponse().getStatus()).isEqualTo(201);
+        verify(responseManager, never()).saveIfAbsent(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("UT doFilter() when the operation ended in an exception should store nothing and still answer the client")
+    void doFilter_whenOperationEndedInException_shouldStoreNothingAndStillAnswerClient() throws Exception {
+        // given
+        byte [] body = "{\"error\":\"declined\"}".getBytes(StandardCharsets.UTF_8);
+        givenIdempotentUri(metadata().build());
+        givenExtractedKey();
+        channel.publish(ResponseState.ABSENT_DUE_TO_EXCEPTION);
+        recordFilterLog();
+        RecordingFilterChain chain = respondingChain(422, "application/json", body);
+
+        // when
+        tested.doFilter(request, response, chain);
+
+        // then
+        assertThat(response.getStatus()).isEqualTo(422);
+        assertThat(response.getContentAsByteArray()).isEqualTo(body);
+        verifyNothingRecorded();
+        assertThat(logAppender.messagesAt(Level.ERROR)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("UT doFilter() when filling the record throws should still deliver the replay to the client")
+    void doFilter_whenFillingRecordThrows_shouldStillDeliverReplayToClient() throws Exception {
+        // given
+        byte [] body = "{\"status\":\"paid\"}".getBytes(StandardCharsets.UTF_8);
+        givenIdempotentUri(metadata().build());
+        givenExtractedKey();
+        givenReplayedOperation();
+        doThrow(new IllegalStateException("response store is down"))
+                .when(responseManager).saveIfAbsent(any(), any(), any());
+        RecordingFilterChain chain = respondingChain(201, "application/json", body);
+
+        // when
+        tested.doFilter(request, response, chain);
+
+        // then
+        assertThat(response.getStatus()).isEqualTo(201);
+        assertThat(response.getContentAsByteArray()).isEqualTo(body);
     }
 
     @Test
@@ -762,7 +824,7 @@ class OperationResponseFilterUnitTest {
                 .isInstanceOf(IllegalStateException.class);
 
         // then
-        verify(responseManager, never()).save(any(), any());
+        verifyNothingRecorded();
     }
 
     @Test
@@ -771,7 +833,7 @@ class OperationResponseFilterUnitTest {
         // given
         byte [] body = "{\"status\":\"paid\"}".getBytes(StandardCharsets.UTF_8);
         OperationResponseFilter tested = new OperationResponseFilter(
-                matcher, new ThrowingOperationStateChannel(), fingerprintMatcher, keyExtractor, responseManager, mapper, clock);
+                matcher, new ThrowingResponseStateChannel(), fingerprintMatcher, keyExtractor, responseManager, mapper, clock);
         givenIdempotentUri(metadata().build());
         givenExtractedKey();
         RecordingFilterChain chain = respondingChain(201, "application/json", body);
@@ -782,7 +844,7 @@ class OperationResponseFilterUnitTest {
         // then
         assertThat(response.getStatus()).isEqualTo(201);
         assertThat(response.getContentAsByteArray()).isEqualTo(body);
-        verify(responseManager, never()).save(any(), any());
+        verifyNothingRecorded();
     }
 
     @Test
@@ -837,12 +899,12 @@ class OperationResponseFilterUnitTest {
         // when / then
         assertThatThrownBy(() -> tested.doFilter(request, response, chain))
                 .isInstanceOf(ServletException.class);
-        verify(responseManager, never()).save(any(), any());
+        verifyNothingRecorded();
     }
 
     @Test
-    @DisplayName("UT doFilter() when the failure reached the resolvers should store nothing and still answer the client")
-    void doFilter_whenFailureReachedResolvers_shouldStoreNothingAndStillAnswerClient() throws Exception {
+    @DisplayName("UT doFilter() when the failure reached the resolvers should offer its answer under the class of that failure")
+    void doFilter_whenFailureReachedResolvers_shouldOfferItsAnswerUnderClassOfThatFailure() throws Exception {
         // given
         byte [] body = "{\"error\":\"unavailable\"}".getBytes(StandardCharsets.UTF_8);
         givenIdempotentUri(metadata().build());
@@ -856,17 +918,42 @@ class OperationResponseFilterUnitTest {
         // then
         assertThat(response.getStatus()).isEqualTo(503);
         assertThat(response.getContentAsByteArray()).isEqualTo(body);
-        verify(responseManager, never()).save(any(), any());
+        ArgumentCaptor<Response> saved = ArgumentCaptor.forClass(Response.class);
+        verify(responseManager).save(eq(KEY), eq(IllegalStateException.class.getName()), saved.capture());
+        assertThat(saved.getValue().getStatus()).isEqualTo(503);
+        assertThat(saved.getValue().getBody()).isEqualTo(body);
     }
 
     @Test
-    @DisplayName("UT doFilter() when a non-blocking operation succeeded and the failure came after it should store nothing")
-    void doFilter_whenNonBlockingOperationSucceededAndFailureCameAfterIt_shouldStoreNothing() throws Exception {
+    @DisplayName("UT doFilter() when a kept failure was replayed should only fill a record that has no response")
+    void doFilter_whenKeptFailureWasReplayed_shouldOnlyFillRecordThatHasNoResponse() throws Exception {
+        // given
+        byte [] body = "{\"error\":\"declined\"}".getBytes(StandardCharsets.UTF_8);
+        givenIdempotentUri(metadata().build());
+        givenExtractedKey();
+        givenReplayedOperation();
+        RecordingFilterChain chain = resolvedFailureChain(402, body);
+
+        // when
+        tested.doFilter(request, response, chain);
+
+        // then
+        verify(responseManager)
+                .saveIfAbsent(eq(KEY), eq(IllegalStateException.class.getName()), any(Response.class));
+        verify(responseManager, never()).save(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("UT doFilter() when the store refuses the answer of a later failure should deliver it to the client and log no error")
+    void doFilter_whenStoreRefusesAnswerOfLaterFailure_shouldDeliverItToClientAndLogNoError() throws Exception {
         // given
         byte [] body = "{\"error\":\"rendering failed\"}".getBytes(StandardCharsets.UTF_8);
-        givenIdempotentUri(metadata().processorType(ProcessorType.TRANSACTIONAL_NON_BLOCKING).build());
+        givenIdempotentUri(metadata().build());
         givenExtractedKey();
         givenRecordedOperation();
+        doThrow(new OperationStatusMismatchException("the record keeps another outcome"))
+                .when(responseManager).save(eq(KEY), eq(IllegalStateException.class.getName()), any(Response.class));
+        recordFilterLog();
         RecordingFilterChain chain = resolvedFailureChain(500, body);
 
         // when
@@ -874,12 +961,34 @@ class OperationResponseFilterUnitTest {
 
         // then
         assertThat(response.getStatus()).isEqualTo(500);
-        verify(responseManager, never()).save(any(), any());
+        assertThat(response.getContentAsByteArray()).isEqualTo(body);
+        assertThat(logAppender.messagesAt(Level.ERROR)).isEmpty();
     }
 
     @Test
-    @DisplayName("UT doFilter() when a resolver ahead of the marking one wrote the failure should store nothing")
-    void doFilter_whenResolverAheadOfMarkingOneWroteFailure_shouldStoreNothing() throws Exception {
+    @DisplayName("UT doFilter() when the store refuses the answer of a successful call should deliver it and log the refusal as an error")
+    void doFilter_whenStoreRefusesAnswerOfSuccessfulCall_shouldDeliverItAndLogRefusalAsError() throws Exception {
+        // given
+        byte [] body = "{\"status\":\"paid\"}".getBytes(StandardCharsets.UTF_8);
+        givenIdempotentUri(metadata().build());
+        givenExtractedKey();
+        givenRecordedOperation();
+        doThrow(new OperationStatusMismatchException("the record was moved on"))
+                .when(responseManager).save(eq(KEY), isNull(), any(Response.class));
+        recordFilterLog();
+        RecordingFilterChain chain = respondingChain(201, "application/json", body);
+
+        // when
+        tested.doFilter(request, response, chain);
+
+        // then
+        assertThat(response.getContentAsByteArray()).isEqualTo(body);
+        assertThat(logAppender.messagesAt(Level.ERROR)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("UT doFilter() when a resolver ahead of the marking one wrote the failure should offer its answer under the class of that failure")
+    void doFilter_whenResolverAheadOfMarkingOneWroteFailure_shouldOfferItsAnswerUnderClassOfThatFailure() throws Exception {
         // given
         byte [] body = "{\"error\":\"conflict\"}".getBytes(StandardCharsets.UTF_8);
         givenIdempotentUri(metadata().build());
@@ -896,7 +1005,7 @@ class OperationResponseFilterUnitTest {
         // then
         assertThat(response.getStatus()).isEqualTo(409);
         assertThat(response.getContentAsByteArray()).isEqualTo(body);
-        verify(responseManager, never()).save(any(), any());
+        verify(responseManager).save(eq(KEY), eq(IllegalStateException.class.getName()), any(Response.class));
     }
 
     @Test
@@ -917,7 +1026,7 @@ class OperationResponseFilterUnitTest {
         // then
         assertThat(response.getStatus()).isEqualTo(500);
         assertThat(response.getContentAsByteArray()).isEqualTo(body);
-        verify(responseManager, never()).save(any(), any());
+        verifyNothingRecorded();
     }
 
     @Test
@@ -963,7 +1072,7 @@ class OperationResponseFilterUnitTest {
     }
 
     private void givenRecordedOperation() {
-        channel.publish(TestOperationState.of(true));
+        channel.publish(ResponseState.TRANSIENT);
     }
 
     private void recordFilterLog() {
@@ -979,7 +1088,7 @@ class OperationResponseFilterUnitTest {
     }
 
     private void givenReplayedOperation() {
-        channel.publish(TestOperationState.of(false));
+        channel.publish(ResponseState.REPLAYED);
     }
 
     private void givenGeneratedFingerprint(String fingerprint) {
@@ -998,12 +1107,17 @@ class OperationResponseFilterUnitTest {
 
     private void doThrowOnSave() {
         doThrow(new IllegalStateException("response store is down"))
-                .when(responseManager).save(any(), any());
+                .when(responseManager).save(any(), any(), any());
+    }
+
+    private void verifyNothingRecorded() {
+        verify(responseManager, never()).save(any(), any(), any());
+        verify(responseManager, never()).saveIfAbsent(any(), any(), any());
     }
 
     private Response savedResponse() {
         ArgumentCaptor<Response> saved = ArgumentCaptor.forClass(Response.class);
-        verify(responseManager).save(eq(KEY), saved.capture());
+        verify(responseManager).save(eq(KEY), isNull(), saved.capture());
         return saved.getValue();
     }
 
@@ -1093,34 +1207,34 @@ class OperationResponseFilterUnitTest {
      * Stands in for the core's half of the request: the operation manager publishes here what it actually
      * wrote to the repository, and the filter reads it back to decide whether there is anything worth recording.
      */
-    private static final class RecordingOperationStateChannel implements OperationStateChannel {
+    private static final class RecordingResponseStateChannel implements ResponseStateChannel {
 
-        private OperationState state;
+        private ResponseState state;
 
         @Override
-        public void publish(OperationState state) {
+        public void publish(ResponseState state) {
             this.state = state;
         }
 
         @Override
-        public OperationState consume() {
+        public ResponseState consume() {
             return state;
         }
     }
 
     /**
-     * A channel that cannot answer at all - the way {@link HttpAttributesOperationStateChannel} behaves when
+     * A channel that cannot answer at all - the way {@link HttpAttributesResponseStateChannel} behaves when
      * nothing bound the request attributes to the thread the filter finishes on.
      */
-    private static final class ThrowingOperationStateChannel implements OperationStateChannel {
+    private static final class ThrowingResponseStateChannel implements ResponseStateChannel {
 
         @Override
-        public void publish(OperationState state) {
+        public void publish(ResponseState state) {
             throw new IllegalStateException("No HTTP request is bound to the current thread");
         }
 
         @Override
-        public OperationState consume() {
+        public ResponseState consume() {
             throw new IllegalStateException("No HTTP request is bound to the current thread");
         }
     }

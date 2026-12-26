@@ -5,6 +5,7 @@ import io.github.dmitriyiliyov.idempify.core.conflict.ConflictHandlerResultExcep
 import io.github.dmitriyiliyov.idempify.core.conflict.DefaultConflictContext;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.EmptyFingerprintException;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.FingerprintMatcher;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseState;
 import io.github.dmitriyiliyov.idempify.core.result.ResultSerializer;
 import io.github.dmitriyiliyov.idempify.core.result.ResultType;
 import org.slf4j.Logger;
@@ -76,10 +77,13 @@ public class DefaultNonBlockingOperationManager implements NonBlockingOperationM
             operation = handleConflict(context, metadata);
         }
         matchFingerprint(context, metadata, operation);
+        ResponseState responseState = OperationStatus.isProcessedStatus(operation.getStatus())
+                ? ResponseState.REPLAYED
+                : ResponseState.TRANSIENT;
         return new DefaultNonBlockingOperationDetail(
                 lockDetail,
                 operation,
-                !OperationStatus.isProcessedStatus(operation.getStatus())
+                responseState
         );
     }
 
@@ -177,7 +181,7 @@ public class DefaultNonBlockingOperationManager implements NonBlockingOperationM
                 detail.getIdempotencyKey(),
                 newStatus,
                 result,
-                true
+                ResponseState.TRANSIENT
         );
     }
 

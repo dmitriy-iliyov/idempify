@@ -30,7 +30,7 @@ public final class ResponseProperties {
     public ResponseProperties(List<Class<? extends Throwable>> recordFor,
                               @DefaultValue Set<String> includedHeaders,
                               @DefaultValue Set<String> excludedHeaders) {
-        this.recordFor = recordFor == null ? null : rejectNonThrowables(recordFor);
+        this.recordFor = recordFor == null ? null : rejectNonThrowable(recordFor);
         this.recordForToggle = recordFor == null ? Toggle.UNSELECTED : Toggle.ENABLE;
         this.includedHeaders = Objects.requireNonNull(includedHeaders, "includedHeaders cannot be null");
         this.excludedHeaders = Objects.requireNonNull(excludedHeaders, "excludedHeaders cannot be null");
@@ -40,7 +40,7 @@ public final class ResponseProperties {
      * The element type is erased by the time the list is bound, so a class that is not an exception gets this
      * far and is refused here, at startup, rather than never matching a failure.
      */
-    private static List<Class<? extends Throwable>> rejectNonThrowables(List<Class<? extends Throwable>> recordFor) {
+    private static List<Class<? extends Throwable>> rejectNonThrowable(List<Class<? extends Throwable>> recordFor) {
         for (Class<?> type : recordFor) {
             if (type == null || !Throwable.class.isAssignableFrom(type)) {
                 throw new IllegalArgumentException(

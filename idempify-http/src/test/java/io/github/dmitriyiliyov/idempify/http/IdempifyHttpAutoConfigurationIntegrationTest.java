@@ -6,7 +6,6 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import io.github.dmitriyiliyov.idempify.core.Idempotent;
 import io.github.dmitriyiliyov.idempify.core.OperationMetadata;
 import io.github.dmitriyiliyov.idempify.core.OperationMetadataResolver;
-import io.github.dmitriyiliyov.idempify.core.OperationStateChannel;
 import io.github.dmitriyiliyov.idempify.core.config.IdempifyDefaults;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.FingerprintMatcher;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.FingerprintMismatchContext;
@@ -15,6 +14,7 @@ import io.github.dmitriyiliyov.idempify.core.request.KeyExtractor;
 import io.github.dmitriyiliyov.idempify.core.request.RequestContext;
 import io.github.dmitriyiliyov.idempify.core.request.RequestContextProvider;
 import io.github.dmitriyiliyov.idempify.core.response.ResponseManager;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseStateChannel;
 import jakarta.servlet.Filter;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -79,8 +79,8 @@ class IdempifyHttpAutoConfigurationIntegrationTest {
             assertThat(context).hasSingleBean(RequestContextProvider.class);
             assertThat(context).hasSingleBean(HttpRequestContextProvider.class);
 
-            assertThat(context).hasSingleBean(OperationStateChannel.class);
-            assertThat(context).hasSingleBean(HttpAttributesOperationStateChannel.class);
+            assertThat(context).hasSingleBean(ResponseStateChannel.class);
+            assertThat(context).hasSingleBean(HttpAttributesResponseStateChannel.class);
 
             assertThat(context).hasSingleBean(IdempifyControllerAdvice.class);
 
@@ -271,13 +271,13 @@ class IdempifyHttpAutoConfigurationIntegrationTest {
     }
 
     @Test
-    @DisplayName("IT context when existing OperationStateChannel bean should not register HttpAttributesOperationStateChannel")
-    void context_whenExistingOperationStateChannelBean_shouldNotRegisterHttpAttributesOperationStateChannel() {
+    @DisplayName("IT context when existing ResponseStateChannel bean should not register HttpAttributesResponseStateChannel")
+    void context_whenExistingResponseStateChannelBean_shouldNotRegisterHttpAttributesResponseStateChannel() {
         contextRunner
-                .withBean(OperationStateChannel.class, () -> mock(OperationStateChannel.class))
+                .withBean(ResponseStateChannel.class, () -> mock(ResponseStateChannel.class))
                 .run(context -> {
-                    assertThat(context).hasSingleBean(OperationStateChannel.class);
-                    assertThat(context).doesNotHaveBean(HttpAttributesOperationStateChannel.class);
+                    assertThat(context).hasSingleBean(ResponseStateChannel.class);
+                    assertThat(context).doesNotHaveBean(HttpAttributesResponseStateChannel.class);
                 });
     }
 
@@ -400,7 +400,7 @@ class IdempifyHttpAutoConfigurationIntegrationTest {
                     assertThat(context).doesNotHaveBean(IdempotentHandlerRegistry.class);
                     assertThat(context).doesNotHaveBean(IdempotentRequestMatcher.class);
                     assertThat(context).doesNotHaveBean(HttpRequestContextProvider.class);
-                    assertThat(context).doesNotHaveBean(HttpAttributesOperationStateChannel.class);
+                    assertThat(context).doesNotHaveBean(HttpAttributesResponseStateChannel.class);
                     assertThat(context).doesNotHaveBean(IdempifyControllerAdvice.class);
                 });
     }
@@ -447,7 +447,7 @@ class IdempifyHttpAutoConfigurationIntegrationTest {
                     assertThat(context).doesNotHaveBean(IdempotentHandlerRegistry.class);
                     assertThat(context).doesNotHaveBean(IdempotentRequestMatcher.class);
                     assertThat(context).doesNotHaveBean(RequestContextProvider.class);
-                    assertThat(context).doesNotHaveBean(OperationStateChannel.class);
+                    assertThat(context).doesNotHaveBean(ResponseStateChannel.class);
                     assertThat(context).doesNotHaveBean(FilterRegistrationBean.class);
                 });
     }
@@ -558,7 +558,7 @@ class IdempifyHttpAutoConfigurationIntegrationTest {
             FilterRegistrationBean<OperationResponseFilter> bean = new FilterRegistrationBean<>();
             bean.setFilter(new OperationResponseFilter(
                     mock(IdempotentRequestMatcher.class),
-                    mock(OperationStateChannel.class),
+                    mock(ResponseStateChannel.class),
                     mock(FingerprintMatcher.class),
                     mock(KeyExtractor.class),
                     mock(ResponseManager.class),

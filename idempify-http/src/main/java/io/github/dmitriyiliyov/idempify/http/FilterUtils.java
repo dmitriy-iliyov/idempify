@@ -17,17 +17,6 @@ public final class FilterUtils {
     private FilterUtils() { }
 
     /**
-     * Whether an exception reached the resolvers of {@link DispatcherServlet}, so that the response may now hold
-     * a resolver's answer rather than the handler's. {@link DispatcherServlet#EXCEPTION_ATTRIBUTE} is checked
-     * besides the mark of {@link DispatchFailureMarkingResolver} for a resolver of the application that is ordered
-     * as high and answers before the mark is set.
-     */
-    public static boolean wasDispatchExceptionally(HttpServletRequest request) {
-        return request.getAttribute(DispatcherServlet.EXCEPTION_ATTRIBUTE) != null
-                || DispatchFailureMarkingResolver.getAndClearAttribute(request) != null;
-    }
-
-    /**
      * Whether {@link DispatcherServlet} finished without an exception escaping it. {@code false} as well on the
      * first dispatch of an asynchronous handler, and whenever {@link DispatchCompletionMarkingInterceptor} is not
      * among the interceptors of the mapping that served the request.

@@ -1,5 +1,6 @@
 package io.github.dmitriyiliyov.idempify.core.response;
 
+import io.github.dmitriyiliyov.idempify.core.OperationStatus;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -23,11 +24,29 @@ public class DefaultResponseManager implements ResponseManager {
     }
 
     @Override
-    public void save(UUID idempotencyKey, Response response) {
+    public void save(UUID idempotencyKey, String exceptionClassName, Response response) {
         if (idempotencyKey == null || response == null) {
             return;
         }
-        repository.save(idempotencyKey, serializer.serialize(response));
+        repository.save(
+                idempotencyKey,
+                exceptionClassName,
+                serializer.serialize(response),
+                OperationStatus.PROCESSED_STATUSES
+        );
+    }
+
+    @Override
+    public void saveIfAbsent(UUID idempotencyKey, String exceptionClassName, Response response) {
+        if (idempotencyKey == null || response == null) {
+            return;
+        }
+        repository.saveIfAbsent(
+                idempotencyKey,
+                exceptionClassName,
+                serializer.serialize(response),
+                OperationStatus.PROCESSED_STATUSES
+        );
     }
 
     @Override

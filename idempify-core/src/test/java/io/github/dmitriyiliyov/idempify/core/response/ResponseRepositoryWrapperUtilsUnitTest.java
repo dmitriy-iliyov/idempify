@@ -1,5 +1,6 @@
 package io.github.dmitriyiliyov.idempify.core.response;
 
+import io.github.dmitriyiliyov.idempify.core.OperationStatus;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -133,7 +134,7 @@ class ResponseRepositoryWrapperUtilsUnitTest {
                 new RecordingRepository(calls),
                 Set.of(wrapper("only", 0, calls))
         );
-        result.save(KEY, "raw-response");
+        result.save(KEY, null, "raw-response", OperationStatus.PROCESSED_STATUSES);
 
         // then
         assertThat(calls).containsExactly("only.save", "repository.save");
@@ -170,9 +171,10 @@ class ResponseRepositoryWrapperUtilsUnitTest {
         }
 
         @Override
-        public RawResponseContainer save(UUID idempotencyKey, String response) {
+        public RawResponseContainer save(UUID idempotencyKey, String exceptionClassName, String response,
+                                         Set<OperationStatus> onStatuses) {
             calls.add(name + ".save");
-            return super.save(idempotencyKey, response);
+            return super.save(idempotencyKey, exceptionClassName, response, onStatuses);
         }
 
         @Override
@@ -191,8 +193,16 @@ class ResponseRepositoryWrapperUtilsUnitTest {
         }
 
         @Override
-        public RawResponseContainer save(UUID idempotencyKey, String response) {
+        public RawResponseContainer save(UUID idempotencyKey, String exceptionClassName, String response,
+                                         Set<OperationStatus> onStatuses) {
             calls.add("repository.save");
+            return new DefaultRawResponseContainer(response, "fingerprint", null);
+        }
+
+        @Override
+        public RawResponseContainer saveIfAbsent(UUID idempotencyKey, String exceptionClassName, String response,
+                                                 Set<OperationStatus> onStatuses) {
+            calls.add("repository.saveIfAbsent");
             return new DefaultRawResponseContainer(response, "fingerprint", null);
         }
 

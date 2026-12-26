@@ -6,9 +6,7 @@ import io.github.dmitriyiliyov.idempify.core.config.WaitConflictHandlerConfig;
 import io.github.dmitriyiliyov.idempify.core.conflict.*;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.*;
 import io.github.dmitriyiliyov.idempify.core.request.RequestContext;
-import io.github.dmitriyiliyov.idempify.core.response.Response;
-import io.github.dmitriyiliyov.idempify.core.response.ResponseDeserializer;
-import io.github.dmitriyiliyov.idempify.core.response.ResponseSerializer;
+import io.github.dmitriyiliyov.idempify.core.response.*;
 import io.github.dmitriyiliyov.idempify.core.result.ResultDeserializer;
 import io.github.dmitriyiliyov.idempify.core.result.ResultSerializer;
 import io.github.dmitriyiliyov.idempify.core.result.ResultType;
@@ -161,20 +159,20 @@ abstract class AbstractNonBlockingProcessorComponentTest {
     }
 
     @Test
-    @DisplayName("CT request when the operation is replayed should tell the transport there is nothing new to record")
-    void request_whenOperationIsReplayed_shouldTellTransportThereIsNothingNewToRecord() throws Throwable {
+    @DisplayName("CT request when the operation is replayed should tell the transport the response is a replayed one")
+    void request_whenOperationIsReplayed_shouldTellTransportResponseIsReplayedOne() throws Throwable {
         // given
         ChargingOperation operation = ChargingOperation.returning("charged", ledger);
 
         // when
         call(KEY, metadata().build(), operation);
-        OperationState firstRun = channel.consume();
+        ResponseState firstRun = channel.consume();
         call(KEY, metadata().build(), operation);
-        OperationState replay = channel.consume();
+        ResponseState replay = channel.consume();
 
         // then
-        assertThat(firstRun.shouldRecordResponse()).isTrue();
-        assertThat(replay.shouldRecordResponse()).isFalse();
+        assertThat(firstRun).isEqualTo(ResponseState.TRANSIENT);
+        assertThat(replay).isEqualTo(ResponseState.REPLAYED);
     }
 
     @Test
@@ -193,7 +191,7 @@ abstract class AbstractNonBlockingProcessorComponentTest {
             assertThat(row.status()).isEqualTo(OperationStatus.IN_PROCESS);
             assertThat(row.lockToken()).isEqualTo(FOREIGN_LOCK_TOKEN);
         });
-        assertThat(channel.consume().shouldRecordResponse()).isFalse();
+        assertThat(channel.consume()).isEqualTo(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         assertThat(eventListener.conflicts).isEqualTo(1);
         assertThat(eventListener.failures).isEmpty();
     }
@@ -212,7 +210,7 @@ abstract class AbstractNonBlockingProcessorComponentTest {
         // then
         assertThat(result).isEqualTo("charged by holder");
         assertThat(operation.calls).isZero();
-        assertThat(channel.consume().shouldRecordResponse()).isFalse();
+        assertThat(channel.consume()).isEqualTo(ResponseState.REPLAYED);
         assertThat(eventListener.conflicts).isEqualTo(1);
         assertThat(eventListener.successes).isZero();
     }
@@ -271,7 +269,7 @@ abstract class AbstractNonBlockingProcessorComponentTest {
             assertThat(row.result()).isEqualTo("charged");
             assertThat(row.lockToken()).isNull();
         });
-        assertThat(channel.consume().shouldRecordResponse()).isFalse();
+        assertThat(channel.consume()).isEqualTo(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         assertThat(eventListener.failures).isEmpty();
     }
 
@@ -336,7 +334,7 @@ abstract class AbstractNonBlockingProcessorComponentTest {
         assertThatThrownBy(() -> call(KEY, metadata().build(), ChargingOperation.failing(thrown, ledger)))
                 .isSameAs(thrown);
 
-        assertThat(channel.consume().shouldRecordResponse()).isTrue();
+        assertThat(channel.consume()).isEqualTo(ResponseState.TRANSIENT);
     }
 
     @Test
@@ -353,7 +351,7 @@ abstract class AbstractNonBlockingProcessorComponentTest {
 
         assertThat(operation.calls).isEqualTo(1);
         assertThat(eventListener.duplicates).isEqualTo(1);
-        assertThat(channel.consume().shouldRecordResponse()).isFalse();
+        assertThat(channel.consume()).isEqualTo(ResponseState.REPLAYED);
     }
 
     @Test
@@ -388,11 +386,11 @@ abstract class AbstractNonBlockingProcessorComponentTest {
         assertThat(result).isEqualTo("charged");
         assertThat(retried.calls).isEqualTo(1);
         assertThat(repository.row(KEY).orElseThrow().status()).isEqualTo(OperationStatus.PROCESSED);
-        assertThat(channel.consume().shouldRecordResponse()).isTrue();
+        assertThat(channel.consume()).isEqualTo(ResponseState.TRANSIENT);
 
         assertThat(call(KEY, metadata().build(), retried)).isEqualTo("charged");
         assertThat(retried.calls).isEqualTo(1);
-        assertThat(channel.consume().shouldRecordResponse()).isFalse();
+        assertThat(channel.consume()).isEqualTo(ResponseState.REPLAYED);
     }
 
     @Test
@@ -406,7 +404,7 @@ abstract class AbstractNonBlockingProcessorComponentTest {
         assertThatThrownBy(() -> call(KEY, metadata, ChargingOperation.failing(thrown, ledger))).isSameAs(thrown);
 
         assertThat(repository.row(KEY)).isEmpty();
-        assertThat(channel.consume().shouldRecordResponse()).isFalse();
+        assertThat(channel.consume()).isEqualTo(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         assertThat(eventListener.exceptions).isEqualTo(1);
         assertThat(eventListener.exceptionallySuccesses).isZero();
 
@@ -450,7 +448,7 @@ abstract class AbstractNonBlockingProcessorComponentTest {
             assertThat(row.status()).isEqualTo(OperationStatus.IN_PROCESS);
             assertThat(row.lockToken()).isEqualTo(FOREIGN_LOCK_TOKEN);
         });
-        assertThat(channel.consume().shouldRecordResponse()).isFalse();
+        assertThat(channel.consume()).isEqualTo(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         assertThat(eventListener.successes).isZero();
         assertThat(eventListener.failures).containsExactly(FailureType.OUTCOME_NOT_RECORDED);
     }
@@ -504,7 +502,7 @@ abstract class AbstractNonBlockingProcessorComponentTest {
                 .hasMessage("card declined");
 
         assertThat(operation.calls).isZero();
-        assertThat(channel.consume().shouldRecordResponse()).isFalse();
+        assertThat(channel.consume()).isEqualTo(ResponseState.REPLAYED);
     }
 
     @Test
@@ -673,7 +671,7 @@ abstract class AbstractNonBlockingProcessorComponentTest {
                 .hasCauseInstanceOf(OperationDisappearedException.class);
 
         assertThat(operation.calls).isZero();
-        assertThat(channel.consume().shouldRecordResponse()).isFalse();
+        assertThat(channel.consume()).isEqualTo(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         assertThat(eventListener.successes).isZero();
         assertThat(eventListener.failures).containsExactly(FailureType.FAILED_BEFORE_RUN);
     }
@@ -740,7 +738,7 @@ abstract class AbstractNonBlockingProcessorComponentTest {
                 .isSameAs(interruption);
 
         assertThat(repository.row(KEY)).isEmpty();
-        assertThat(channel.consume().shouldRecordResponse()).isFalse();
+        assertThat(channel.consume()).isEqualTo(ResponseState.ABSENT_DUE_TO_EXCEPTION);
 
         ChargingOperation retried = ChargingOperation.returning("charged", ledger);
         assertThat(call(KEY, metadata, retried)).isEqualTo("charged");
@@ -899,10 +897,10 @@ abstract class AbstractNonBlockingProcessorComponentTest {
         }
     }
 
-    protected static final class RecordingStateChannel implements OperationStateChannel {
+    protected static final class RecordingStateChannel implements ResponseStateChannel {
 
         private final IntSupplier commits;
-        private OperationState state;
+        private ResponseState state;
         private RuntimeException nextPublishFailure;
         protected int commitsAtPublish;
 
@@ -911,7 +909,7 @@ abstract class AbstractNonBlockingProcessorComponentTest {
         }
 
         @Override
-        public void publish(OperationState state) {
+        public void publish(ResponseState state) {
             if (nextPublishFailure != null) {
                 RuntimeException failure = nextPublishFailure;
                 nextPublishFailure = null;
@@ -926,8 +924,8 @@ abstract class AbstractNonBlockingProcessorComponentTest {
         }
 
         @Override
-        public OperationState consume() {
-            OperationState consumed = state;
+        public ResponseState consume() {
+            ResponseState consumed = state;
             state = null;
             return consumed;
         }

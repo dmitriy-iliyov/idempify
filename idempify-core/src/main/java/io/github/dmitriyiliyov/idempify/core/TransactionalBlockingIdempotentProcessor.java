@@ -2,6 +2,8 @@ package io.github.dmitriyiliyov.idempify.core;
 
 import io.github.dmitriyiliyov.idempify.core.conflict.ConflictException;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.FingerprintException;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseState;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseStateChannel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -28,12 +30,12 @@ public class TransactionalBlockingIdempotentProcessor implements TypeAwareIdempo
     private static final Logger log = LoggerFactory.getLogger(TransactionalBlockingIdempotentProcessor.class);
     private final TransactionTemplate transactionTemplate;
     private final BlockingOperationManager operationManager;
-    private final OperationStateChannel stateChannel;
+    private final ResponseStateChannel stateChannel;
     private final IdempotencyEventListener eventListener;
 
     public TransactionalBlockingIdempotentProcessor(TransactionTemplate transactionTemplate,
                                                     BlockingOperationManager operationManager,
-                                                    OperationStateChannel stateChannel,
+                                                    ResponseStateChannel stateChannel,
                                                     IdempotencyEventListener eventListener) {
         this.transactionTemplate = Objects.requireNonNull(transactionTemplate, "transactionTemplate cannot be null");
         validateTransactionPropagation(transactionTemplate);
@@ -86,20 +88,17 @@ public class TransactionalBlockingIdempotentProcessor implements TypeAwareIdempo
                 return detail;
             });
 
-            publishState(operationDetail);
+            publishState(operationDetail.getResponseState());
             return operationDetail.getResult();
         } catch (BusinessOperationFailureHolder bofh) {
             Throwable t = bofh.getCause();
-            log.debug("Operation (idempotencyKey={}) ended exceptionally", context.getIdempotencyKey(), t);
             if (libraryFailureTypeOf(t) == null) {
                 eventListener.onBusinessFailure();
             }
             throw t;
         } catch (IdempotentProcessingException | ConflictException | FingerprintException e) {
-            log.error("Error when idempotently processing operation (idempotencyKey={})", context.getIdempotencyKey(), e);
             throw e;
         } catch (Exception e) {
-            log.error("Error when idempotently processing operation (idempotencyKey={})", context.getIdempotencyKey(), e);
             throw progress.isOperationStarted()
                     ? new ResultNotRecordedException(context.getIdempotencyKey(), e)
                     : new EarlyFailureException(context.getIdempotencyKey(), e);
@@ -114,15 +113,15 @@ public class TransactionalBlockingIdempotentProcessor implements TypeAwareIdempo
         }
     }
 
-    private void publishState(OperationState state) {
+    private void publishState(ResponseState state) {
         try {
             stateChannel.publish(state);
         } catch (Exception e) {
-            log.error("Error when publishing operation state", e);
+            log.error("Error when publishing operation response state", e);
         }
-        if (state.shouldRecordResponse()) {
+        if (ResponseState.TRANSIENT.equals(state)) {
             eventListener.onSuccess();
-        } else {
+        } else if (ResponseState.REPLAYED.equals(state)) {
             eventListener.onDuplicate();
         }
     }

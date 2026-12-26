@@ -1,5 +1,6 @@
 package io.github.dmitriyiliyov.idempify.cache.redis;
 
+import io.github.dmitriyiliyov.idempify.core.OperationStatus;
 import io.github.dmitriyiliyov.idempify.core.cache.CacheEventListener;
 import io.github.dmitriyiliyov.idempify.core.response.DefaultRawResponseContainer;
 import io.github.dmitriyiliyov.idempify.core.response.RawResponseContainer;
@@ -241,10 +242,10 @@ class RedisCacheResponseRepositoryDecoratorUnitTest {
     void save_shouldWriteThroughToStoreAndRememberWhatItWroteForWhatIsLeftOfItsLife() {
         // given
         RawResponseContainer saved = answered();
-        when(delegate.save(KEY, "raw-response")).thenReturn(saved);
+        when(delegate.save(KEY, null, "raw-response", OperationStatus.PROCESSED_STATUSES)).thenReturn(saved);
 
         // when
-        RawResponseContainer result = tested.save(KEY, "raw-response");
+        RawResponseContainer result = tested.save(KEY, null, "raw-response", OperationStatus.PROCESSED_STATUSES);
 
         // then
         assertThat(result).isSameAs(saved);
@@ -255,14 +256,14 @@ class RedisCacheResponseRepositoryDecoratorUnitTest {
     @DisplayName("UT save() when the stored record carries no expiry should write through and remember nothing")
     void save_whenStoredRecordCarriesNoExpiry_shouldWriteThroughAndRememberNothing() {
         // given
-        when(delegate.save(KEY, "raw-response"))
+        when(delegate.save(KEY, null, "raw-response", OperationStatus.PROCESSED_STATUSES))
                 .thenReturn(new DefaultRawResponseContainer("raw-response", "fingerprint", null));
 
         // when
-        tested.save(KEY, "raw-response");
+        tested.save(KEY, null, "raw-response", OperationStatus.PROCESSED_STATUSES);
 
         // then
-        verify(delegate).save(KEY, "raw-response");
+        verify(delegate).save(KEY, null, "raw-response", OperationStatus.PROCESSED_STATUSES);
         verify(valueOperations, never()).set(any(), any(), any());
     }
 
@@ -270,11 +271,26 @@ class RedisCacheResponseRepositoryDecoratorUnitTest {
     @DisplayName("UT save() when the key is null should write through without remembering anything")
     void save_whenKeyIsNull_shouldWriteThroughWithoutRememberingAnything() {
         // when
-        tested.save(null, "raw-response");
+        tested.save(null, null, "raw-response", OperationStatus.PROCESSED_STATUSES);
 
         // then
-        verify(delegate).save(null, "raw-response");
+        verify(delegate).save(null, null, "raw-response", OperationStatus.PROCESSED_STATUSES);
         verify(valueOperations, never()).set(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("UT saveIfAbsent() should write through to the store and remember nothing")
+    void saveIfAbsent_shouldWriteThroughToStoreAndRememberNothing() {
+        // given
+        RawResponseContainer stored = answered();
+        when(delegate.saveIfAbsent(KEY, null, "replayed-response", OperationStatus.PROCESSED_STATUSES)).thenReturn(stored);
+
+        // when
+        RawResponseContainer result = tested.saveIfAbsent(KEY, null, "replayed-response", OperationStatus.PROCESSED_STATUSES);
+
+        // then
+        assertThat(result).isSameAs(stored);
+        verifyNoInteractions(redisTemplate, valueOperations);
     }
 
     private void givenRedisHolds(RawResponseContainer container, long remainingMillis) {

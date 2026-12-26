@@ -1,7 +1,7 @@
 package io.github.dmitriyiliyov.idempify.core;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseState;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseStateChannel;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.Objects;
@@ -26,11 +26,10 @@ import static io.github.dmitriyiliyov.idempify.core.IdempotentProcessorUtils.val
  */
 public class TransactionalNonBlockingIdempotentProcessor extends AbstractNonBlockingIdempotentProcessor {
 
-    private static final Logger log = LoggerFactory.getLogger(TransactionalNonBlockingIdempotentProcessor.class);
     private final TransactionTemplate transactionTemplate;
 
     public TransactionalNonBlockingIdempotentProcessor(NonBlockingOperationManager manager,
-                                                       OperationStateChannel stateChannel,
+                                                       ResponseStateChannel stateChannel,
                                                        IdempotencyEventListener eventListener,
                                                        TransactionTemplate transactionTemplate) {
         super(manager, stateChannel, eventListener);
@@ -43,10 +42,11 @@ public class TransactionalNonBlockingIdempotentProcessor extends AbstractNonBloc
         isTransactionExists();
 
         NonBlockingOperationDetail detail = null;
-        boolean shouldRecordResponse = true;
+        ResponseState responseState = ResponseState.TRANSIENT;
 
         LockDetail lockDetail = tryLock(context, metadata);
         CallProgress progress = new CallProgress();
+        boolean wasOperationExceptionally = false;
         try {
             detail = fetchAndValidate(context, metadata, lockDetail);
 
@@ -55,7 +55,7 @@ public class TransactionalNonBlockingIdempotentProcessor extends AbstractNonBloc
                 try {
                     processResult = transactionalProcess(context, metadata, detail, progress);
                 } catch (Throwable t) {
-                    shouldRecordResponse = false;
+                    responseState = ResponseState.ABSENT_DUE_TO_EXCEPTION;
                     if (!(t instanceof Error)) {
                         if (progress.isOperationStarted()) {
                             throw new ResultNotRecordedException(detail.getIdempotencyKey(), t);
@@ -66,10 +66,12 @@ public class TransactionalNonBlockingIdempotentProcessor extends AbstractNonBloc
                 }
 
                 if (processResult.exception() != null) {
-                    shouldRecordResponse = false;
-                    shouldRecordResponse = guardBusinessFailure(
+                    wasOperationExceptionally = true;
+                    responseState = ResponseState.ABSENT_DUE_TO_EXCEPTION;
+                    responseState = guardBusinessFailure(
                             processResult.exception(), context, metadata, lockDetail.getLockToken(), progress
                     );
+                    // onExceptionallySuccess() is reported by guardBusinessFailure
                     throw processResult.exception();
                 }
 
@@ -84,12 +86,14 @@ public class TransactionalNonBlockingIdempotentProcessor extends AbstractNonBloc
 
             return detail.getResult();
         } catch (Throwable t) {
-            if (!isReplayedFailure(detail, t)) {
-                log.error("Error when idempotently processing operation (idempotencyKey={})", context.getIdempotencyKey(), t);
+            if (wasOperationExceptionally || t instanceof IdempifyException || t instanceof Error || isReplayedFailure(detail, t)) {
+                throw t;
             }
-            throw t;
+            throw progress.isOperationStarted()
+                    ? new ResultNotRecordedException(context.getIdempotencyKey(), t)
+                    : new EarlyFailureException(context.getIdempotencyKey(), t);
         } finally {
-            publishState(detail, shouldRecordResponse);
+            publishState(detail, responseState);
             if (lockDetail.isAcquired()) {
                 unlock(context, lockDetail, progress);
             }
@@ -116,7 +120,6 @@ public class TransactionalNonBlockingIdempotentProcessor extends AbstractNonBloc
             } catch (Throwable t) {
                 status.setRollbackOnly();
                 exception = t;
-                log.debug("Operation (idempotencyKey={}) ended exceptionally", context.getIdempotencyKey(), exception);
             }
 
             if (exception == null) {

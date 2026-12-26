@@ -3,7 +3,6 @@ package io.github.dmitriyiliyov.idempify.starter;
 import io.github.dmitriyiliyov.idempify.aop.IdempifyAopAutoConfiguration;
 import io.github.dmitriyiliyov.idempify.core.BlockingOperationRepository;
 import io.github.dmitriyiliyov.idempify.core.NonBlockingOperationRepository;
-import io.github.dmitriyiliyov.idempify.core.OperationStateChannel;
 import io.github.dmitriyiliyov.idempify.core.config.IdempifyCoreAutoConfiguration;
 import io.github.dmitriyiliyov.idempify.core.config.IdempotentEntry;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.BodyCanonicalizer;
@@ -15,6 +14,7 @@ import io.github.dmitriyiliyov.idempify.core.request.RequestType;
 import io.github.dmitriyiliyov.idempify.core.response.ResponseDeserializer;
 import io.github.dmitriyiliyov.idempify.core.response.ResponseRepository;
 import io.github.dmitriyiliyov.idempify.core.response.ResponseSerializer;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseStateChannel;
 import io.github.dmitriyiliyov.idempify.core.result.ResultDeserializer;
 import io.github.dmitriyiliyov.idempify.core.result.ResultSerializer;
 import org.aspectj.lang.annotation.Aspect;
@@ -55,7 +55,7 @@ class IdempifyStarterAssemblyComponentTest {
             .withBean(ResultDeserializer.class, () -> mock(ResultDeserializer.class))
             .withBean(ResponseSerializer.class, () -> mock(ResponseSerializer.class))
             .withBean(ResponseDeserializer.class, () -> mock(ResponseDeserializer.class))
-            .withBean(OperationStateChannel.class, () -> mock(OperationStateChannel.class))
+            .withBean(ResponseStateChannel.class, () -> mock(ResponseStateChannel.class))
             .withBean(RequestContextProvider.class, () -> mock(RequestContextProvider.class))
             .withBean(KeyExtractor.class, IdempifyStarterAssemblyComponentTest::httpKeyExtractor)
             .withBean(BodyCanonicalizerCreator.class, IdempifyStarterAssemblyComponentTest::jsonCanonicalizerCreator);

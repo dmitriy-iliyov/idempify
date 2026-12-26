@@ -220,8 +220,8 @@ with tests from unit to end to end on PostgreSQL and stripe-mock in Testcontaine
      caller's own result object, not a copy read back through the serializer.
    - An exception from the business method rolls the transaction back and reaches the caller exactly as it was
      thrown, checked or not.
-6. Once the transaction has committed - and only then - the processor publishes the operation's state to the
-   `OperationStateChannel` and reports the outcome to `IdempotencyEventListener`: `onDuplicate()` for a replay,
+6. Once the transaction has committed - and only then - the processor publishes the state of the response to the
+   `ResponseStateChannel` and reports the outcome to `IdempotencyEventListener`: `onDuplicate()` for a replay,
    `onSuccess()` for an operation it ran itself.
 
 ### Start-up Checks
@@ -295,14 +295,84 @@ business transaction's is met rather than waited on, which is what gives a confl
 answer; it outlives a rollback, which is what lets a failed outcome stay on the record; and it can be taken in
 a store that offers no transaction-scoped lock.
 
-`EXTERNAL_NON_BLOCKING` is for an effect no transaction can take back - a call to another service. Since the
-effect and the record of its outcome are two separate writes, a repeated effect is the application's to
-absorb:
+#### How `TRANSACTIONAL_NON_BLOCKING` Records a Failure
 
-- the effect has to be idempotent downstream, for instance by passing the idempotency key on to the service it
-  calls - otherwise a repeated effect is a risk it accepts;
-- `lockTtl` has to outlast the longest run of the business method, or a duplicate takes over the expired lease
-  and runs the method while the first call is still in it.
+A result and a failure are written differently. The result is written inside the business transaction, so it
+commits together with the effect or not at all. A failure is written **after** that transaction has rolled back,
+in a short one of its own: written inside, it would be rolled back along with the effect. Nothing is torn by
+this, because after the rollback there is no effect left for the record to agree with.
+
+| The business method               | The effect  | The record                                                | A repeat with the same key             |
+|-----------------------------------|-------------|-----------------------------------------------------------|----------------------------------------|
+| returns                           | committed   | `PROCESSED`, in the same transaction                      | gets the recorded answer               |
+| throws a type `recordFor` names   | rolled back | `EXCEPTIONALLY_PROCESSED`, in a transaction after it      | gets the same failure until `ttl` ends |
+| throws anything else              | rolled back | deleted                                                   | runs the operation as a first attempt  |
+
+That leaves a gap between the rollback and the write of the failure. If the process dies in it, the store is
+unreachable or the lease has already run out, a failure named in `recordFor` is not recorded, and **a repeat
+runs the operation again** - at once if the claim could be given back, otherwise when `lockTtl` runs out. The
+repeat may end differently:
+
+1. A payment is refused with `InsufficientFundsException`, which `recordFor` names. The transaction rolls back.
+2. The process dies before the refusal is recorded. The client sees a dropped connection, not the refusal.
+3. The account is topped up, and the client repeats the request with the same key.
+4. The payment goes through and is recorded as `PROCESSED`. The refusal is lost.
+
+What still holds:
+
+- **The effect is applied at most once.** The first attempt was rolled back, so running the method again does not
+  double anything written in that transaction.
+- **The caller never gets two contradicting answers.** The business exception is rethrown only once it is on the
+  record. When the write fails, the caller gets `FailureNotRecordedException` instead, with the business
+  exception attached as suppressed.
+
+So `recordFor` promises to replay a failure that was recorded, not that every failure will be. Moving the write
+into the business transaction would not close the gap: a process that dies before the commit loses the outcome
+either way.
+
+Two cases need more than `recordFor`:
+
+- **The refusal itself matters** - it counts towards a limit or feeds fraud checks. Return it as a value, for
+  instance a `ResponseEntity` with a 4xx status, instead of throwing it. A returned refusal is a result: it
+  commits together with whatever the method wrote, such as a row in a table of your own. Nothing is rolled back
+  in that case, so refuse before writing anything that must not stay.
+- **The method reaches outside the transaction** - it sends an email or calls another service. A rollback does
+  not take that back, and a repeat does it again. Make that effect idempotent downstream, or look at
+  `EXTERNAL_NON_BLOCKING`.
+
+#### Why `EXTERNAL_NON_BLOCKING` Is At-Least-Once
+
+`EXTERNAL_NON_BLOCKING` is for an effect no transaction can take back - a charge in a payment service, an email,
+a call to another API. It holds no database transaction open while the method runs, and by default it keeps every
+failure on the record: after a timeout nobody knows whether the charge went through, so releasing the key would
+invite a second one.
+
+The effect happens in one system and the record of it is written in another, and the two cannot commit together.
+If the process dies between them, the effect is there and the record does not say so. The next call cannot tell
+this from an operation that never ran, so once the lease runs out it runs the method again. That is all
+"at-least-once" means here: duplicates are still stopped, except where the outcome never reached the record or
+the lease ended too early.
+
+| A repeat arrives...                                       | Business method | What the repeat gets                             |
+|:----------------------------------------------------------|:---------------:|:-------------------------------------------------|
+| after a recorded success                                  | ✅ not run      | the recorded answer                              |
+| after a recorded failure (the default for any failure)    | ✅ not run      | the same failure                                 |
+| while the first call is running, within its lease         | ✅ not run      | what the `ConflictHandler` decides               |
+| after the outcome was lost, while the lease still holds   | ✅ not run      | what the `ConflictHandler` decides               |
+| after the outcome was lost, once the lease has run out    | ⚠️ **run again** | the outcome of the new run                       |
+| while the first call is running, past its lease           | ⚠️ **run again** | the outcome of the new run, in parallel with the first |
+| after a failure that `recordFor` was narrowed to leave out | ⚠️ **run again** | the outcome of the new run                       |
+
+The last row is the application's own choice. The other two are closed outside the library:
+
+- **Make the effect idempotent downstream**, for instance by passing the idempotency key on to the service it
+  calls. The method may then run twice, but the effect is applied once. If the service has no such support, a
+  repeated effect is a risk you accept.
+- **Set `lockTtl` longer than the longest run of the business method**, timeouts included, or a duplicate takes
+  over the expired lease and runs the method while the first call is still in it.
+
+A downstream key does not replace `@Idempotent`: it protects that one effect, while the library replays your own
+endpoint's answer, settles concurrent duplicates and compares fingerprints where they are enabled.
 
 ### Idempotency Guarantees
 

@@ -10,10 +10,7 @@ import io.github.dmitriyiliyov.idempify.core.fingerprint.DefaultFingerprintMatch
 import io.github.dmitriyiliyov.idempify.core.fingerprint.FingerprintMatcher;
 import io.github.dmitriyiliyov.idempify.core.request.KeyExtractor;
 import io.github.dmitriyiliyov.idempify.core.request.RequestContextProvider;
-import io.github.dmitriyiliyov.idempify.core.response.DefaultResponseContainer;
-import io.github.dmitriyiliyov.idempify.core.response.Response;
-import io.github.dmitriyiliyov.idempify.core.response.ResponseContainer;
-import io.github.dmitriyiliyov.idempify.core.response.ResponseManager;
+import io.github.dmitriyiliyov.idempify.core.response.*;
 import jakarta.servlet.Filter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -146,6 +143,26 @@ class IdempifyHttpReplayComponentTest {
         assertThat(core.processCalls).isEqualTo(2);
     }
 
+    @Test
+    @DisplayName("CT request when a replay restored the lost response should answer the next repeat without reaching the core")
+    void request_whenReplayRestoredLostResponse_shouldAnswerNextRepeatWithoutReachingCore() throws Exception {
+        // given
+        mockMvc.perform(payment());
+        responses.loseResponse(KEY);
+        mockMvc.perform(payment());
+        assertThat(responses.storage).containsKey(KEY);
+
+        // when
+        mockMvc.perform(payment())
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(content().json(ANSWER));
+
+        // then
+        assertThat(controller.payCalls()).isEqualTo(1);
+        assertThat(core.processCalls).isEqualTo(2);
+    }
+
     private Filter operationResponseFilter() {
         return context.getBean(FilterRegistrationBean.class).getFilter();
     }
@@ -194,7 +211,7 @@ class IdempifyHttpReplayComponentTest {
         }
 
         @Bean
-        public ReplayingIdempotentProcessor idempotentProcessor(ObjectProvider<OperationStateChannel> channel) {
+        public ReplayingIdempotentProcessor idempotentProcessor(ObjectProvider<ResponseStateChannel> channel) {
             return new ReplayingIdempotentProcessor(channel);
         }
 
@@ -253,9 +270,9 @@ class IdempifyHttpReplayComponentTest {
         int processCalls;
         String storedResult;
 
-        private final ObjectProvider<OperationStateChannel> channel;
+        private final ObjectProvider<ResponseStateChannel> channel;
 
-        ReplayingIdempotentProcessor(ObjectProvider<OperationStateChannel> channel) {
+        ReplayingIdempotentProcessor(ObjectProvider<ResponseStateChannel> channel) {
             this.channel = channel;
         }
 
@@ -263,12 +280,12 @@ class IdempifyHttpReplayComponentTest {
         public Object process(OperationContext context, OperationMetadata metadata) throws Throwable {
             processCalls++;
             if (storedResult != null) {
-                channel.getObject().publish(TestOperationState.of(false));
+                channel.getObject().publish(ResponseState.REPLAYED);
                 return storedResult;
             }
 
             storedResult = (String) context.getCallback().call();
-            channel.getObject().publish(TestOperationState.of(true));
+            channel.getObject().publish(ResponseState.TRANSIENT);
             return storedResult;
         }
     }
@@ -294,8 +311,13 @@ class IdempifyHttpReplayComponentTest {
         }
 
         @Override
-        public void save(UUID idempotencyKey, Response response) {
+        public void save(UUID idempotencyKey, String exceptionClassName, Response response) {
             storage.put(idempotencyKey, response);
+        }
+
+        @Override
+        public void saveIfAbsent(UUID idempotencyKey, String exceptionClassName, Response response) {
+            storage.putIfAbsent(idempotencyKey, response);
         }
     }
 

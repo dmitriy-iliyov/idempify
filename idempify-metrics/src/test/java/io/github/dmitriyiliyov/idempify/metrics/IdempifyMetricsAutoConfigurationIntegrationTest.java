@@ -1,6 +1,9 @@
 package io.github.dmitriyiliyov.idempify.metrics;
 
-import io.github.dmitriyiliyov.idempify.core.*;
+import io.github.dmitriyiliyov.idempify.core.BlockingOperationRepository;
+import io.github.dmitriyiliyov.idempify.core.IdempotencyEventListener;
+import io.github.dmitriyiliyov.idempify.core.NonBlockingOperationRepository;
+import io.github.dmitriyiliyov.idempify.core.ProcessorType;
 import io.github.dmitriyiliyov.idempify.core.cache.CacheEventListener;
 import io.github.dmitriyiliyov.idempify.core.config.*;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.BodyCanonicalizer;
@@ -12,6 +15,7 @@ import io.github.dmitriyiliyov.idempify.core.request.RequestType;
 import io.github.dmitriyiliyov.idempify.core.response.ResponseDeserializer;
 import io.github.dmitriyiliyov.idempify.core.response.ResponseRepository;
 import io.github.dmitriyiliyov.idempify.core.response.ResponseSerializer;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseStateChannel;
 import io.github.dmitriyiliyov.idempify.core.result.ResultDeserializer;
 import io.github.dmitriyiliyov.idempify.core.result.ResultSerializer;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -250,7 +254,7 @@ class IdempifyMetricsAutoConfigurationIntegrationTest {
                 .withBean(ResponseDeserializer.class, () -> mock(ResponseDeserializer.class))
                 .withBean(ResultSerializer.class, () -> mock(ResultSerializer.class))
                 .withBean(ResultDeserializer.class, () -> mock(ResultDeserializer.class))
-                .withBean(OperationStateChannel.class, () -> mock(OperationStateChannel.class))
+                .withBean(ResponseStateChannel.class, () -> mock(ResponseStateChannel.class))
                 .withBean(KeyExtractor.class, StubKeyExtractor::new)
                 .withBean(IdempotentEntry.class, () -> mock(IdempotentEntry.class))
                 .withBean(BodyCanonicalizerCreator.class, StubCanonicalizerCreator::new)

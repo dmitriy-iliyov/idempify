@@ -1,5 +1,7 @@
 package io.github.dmitriyiliyov.idempify.core;
 
+import io.github.dmitriyiliyov.idempify.core.response.ResponseState;
+
 import java.util.UUID;
 
 public class DefaultNonBlockingOperationDetail extends DefaultOperationDetail implements NonBlockingOperationDetail {
@@ -12,20 +14,21 @@ public class DefaultNonBlockingOperationDetail extends DefaultOperationDetail im
                                              UUID idempotencyKey,
                                              OperationStatus status,
                                              Object result,
-                                             boolean shouldRecordResponse) {
-        super(idempotencyKey, status, result, shouldRecordResponse);
+                                             ResponseState responseState) {
+        super(idempotencyKey, status, result, responseState);
         this.isAcquired = isAcquired;
         this.lockToken = lockToken;
     }
 
     public DefaultNonBlockingOperationDetail(LockDetail lockDetail,
                                              NonBlockingOperation operation,
-                                             boolean shouldRecordResponse) {
-        this(
-                lockDetail.isAcquired(), lockDetail.getLockToken(),
-                operation.getIdempotencyKey(), operation.getStatus(), operation.getResult(),
-                shouldRecordResponse
-        );
+                                             ResponseState responseState) {
+        this(lockDetail.isAcquired(),
+                lockDetail.getLockToken(),
+                operation.getIdempotencyKey(),
+                operation.getStatus(),
+                operation.getResult(),
+                responseState);
     }
 
     @Override

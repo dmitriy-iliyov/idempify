@@ -26,12 +26,21 @@ public final class IdempifyDefaults {
     public static final String DEFAULT_CONFIG_BEAN_NAME = "idempifyDefaultIdempotencyConfig";
 
     /**
-     * Names of the two dispatchers the core declares {@code @Primary}. Every transport and every processor type is a
-     * bean of the type the dispatcher answers to, so a replacement cannot be found by type: an application
-     * displaces the dispatcher by declaring a bean under its name.
+     * Names of the two dispatchers. Every transport and every processor type is a bean of the type its dispatcher
+     * answers to, so a replacement cannot be found by type: an application displaces a dispatcher by declaring a
+     * bean under its name.
+     * <p>
+     * The key extractor is the {@code @Primary} bean of its type. The processor dispatcher is not: an entry point
+     * is handed the decorators around it, and a replacement is wrapped by the same ones.
      */
     public static final String DELEGATING_KEY_EXTRACTOR_BEAN_NAME = "idempifyDelegatingKeyExtractor";
     public static final String DELEGATING_PROCESSOR_BEAN_NAME = "idempifyDelegatingIdempotentProcessor";
+
+    /**
+     * Name of the processor an entry point is handed: the dispatcher under its decorators. An application replaces
+     * all of it, logging and failure counting included, by declaring a {@code @Primary} bean under this name.
+     */
+    public static final String PROCESSOR_BEAN_NAME = "idempifyIdempotentProcessor";
 
     public static final String HEADER_NAME = "Idempotency-Key";
 

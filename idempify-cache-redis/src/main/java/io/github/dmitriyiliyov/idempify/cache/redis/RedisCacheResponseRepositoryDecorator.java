@@ -1,5 +1,6 @@
 package io.github.dmitriyiliyov.idempify.cache.redis;
 
+import io.github.dmitriyiliyov.idempify.core.OperationStatus;
 import io.github.dmitriyiliyov.idempify.core.cache.CacheEventListener;
 import io.github.dmitriyiliyov.idempify.core.response.AbstractResponseRepositoryDecorator;
 import io.github.dmitriyiliyov.idempify.core.response.DefaultRawResponseContainer;
@@ -10,10 +11,7 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.SessionCallback;
 
 import java.time.Duration;
-import java.util.List;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.UUID;
+import java.util.*;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -22,13 +20,16 @@ import java.util.concurrent.TimeUnit;
  * A miss never changes the answer: everything not served from Redis is asked of the delegate, so an empty
  * cache changes how fast a replay is answered and nothing about what it answers.
  * <p>
- * A failure of Redis is not a miss: both methods let it out, and a caller that does not swallow it turns an
- * outage of the accelerator into a failed request. What such a caller swallows is wider than Redis - a
+ * A failure of Redis is not a miss: a method that reaches it lets it out, and a caller that does not swallow it
+ * turns an outage of the accelerator into a failed request. What such a caller swallows is wider than Redis - a
  * failure of the store behind this decorator arrives as the same {@code DataAccessException}.
  * <p>
  * The time a hit has left is the key's own TTL, read together with the value, not the one stored inside it:
  * the stored container carries what was left when it was written, and handing that back would overstate the
  * record's life by however long the key has been sitting here.
+ * <p>
+ * The response of a repeat, written by {@link #saveIfAbsent}, is not cached: the original may still be on its way
+ * to the record. The next lookup caches whatever the record carries by then.
  */
 public class RedisCacheResponseRepositoryDecorator extends AbstractResponseRepositoryDecorator {
 
@@ -48,8 +49,9 @@ public class RedisCacheResponseRepositoryDecorator extends AbstractResponseRepos
     }
 
     @Override
-    public RawResponseContainer save(UUID idempotencyKey, String response) {
-        RawResponseContainer saved = super.save(idempotencyKey, response);
+    public RawResponseContainer save(UUID idempotencyKey, String exceptionClassName, String response,
+                                     Set<OperationStatus> onStatuses) {
+        RawResponseContainer saved = super.save(idempotencyKey, exceptionClassName, response, onStatuses);
         cache(idempotencyKey, saved);
         return saved;
     }

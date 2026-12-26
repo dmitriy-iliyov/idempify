@@ -6,6 +6,7 @@ import io.github.dmitriyiliyov.idempify.core.conflict.DefaultConflictContext;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.EmptyFingerprintException;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.FingerprintMatcher;
 import io.github.dmitriyiliyov.idempify.core.fingerprint.FingerprintPolicy;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseState;
 import io.github.dmitriyiliyov.idempify.core.result.ResultSerializer;
 import io.github.dmitriyiliyov.idempify.core.result.ResultType;
 import org.junit.jupiter.api.BeforeEach;
@@ -184,7 +185,7 @@ class DefaultNonBlockingOperationManagerUnitTest {
         assertThat(result.getStatus()).isEqualTo(OperationStatus.IN_PROCESS);
         assertThat(result.isAcquired()).isTrue();
         assertThat(result.getLockToken()).isEqualTo(LOCK_TOKEN);
-        assertThat(result.shouldRecordResponse()).isTrue();
+        assertThat(result.getResponseState()).isEqualTo(ResponseState.TRANSIENT);
         verifyNoInteractions(conflictHandler);
     }
 
@@ -215,7 +216,7 @@ class DefaultNonBlockingOperationManagerUnitTest {
         // then
         assertThat(result.getStatus()).isEqualTo(OperationStatus.PROCESSED);
         assertThat(result.getResult()).isEqualTo("result");
-        assertThat(result.shouldRecordResponse()).isFalse();
+        assertThat(result.getResponseState()).isEqualTo(ResponseState.REPLAYED);
         verify(repository, never()).updateByLockToken(any(), any());
     }
 
@@ -230,7 +231,7 @@ class DefaultNonBlockingOperationManagerUnitTest {
 
         // then
         assertThat(result.getStatus()).isEqualTo(OperationStatus.EXCEPTIONALLY_PROCESSED);
-        assertThat(result.shouldRecordResponse()).isFalse();
+        assertThat(result.getResponseState()).isEqualTo(ResponseState.REPLAYED);
     }
 
     @Test
@@ -246,7 +247,7 @@ class DefaultNonBlockingOperationManagerUnitTest {
 
         // then
         assertThat(result.getStatus()).isEqualTo(OperationStatus.IN_PROCESS);
-        assertThat(result.shouldRecordResponse()).isTrue();
+        assertThat(result.getResponseState()).isEqualTo(ResponseState.TRANSIENT);
         ArgumentCaptor<RawNonBlockingOperation> reclaimed = ArgumentCaptor.forClass(RawNonBlockingOperation.class);
         verify(repository).updateByLockToken(reclaimed.capture(), eq(OperationStatus.PROCESSED_STATUSES));
         assertThat(reclaimed.getValue().lockToken()).isEqualTo(LOCK_TOKEN);
@@ -309,7 +310,7 @@ class DefaultNonBlockingOperationManagerUnitTest {
         // then
         assertThat(result.getStatus()).isEqualTo(OperationStatus.PROCESSED);
         assertThat(result.getResult()).isEqualTo("result");
-        assertThat(result.shouldRecordResponse()).isFalse();
+        assertThat(result.getResponseState()).isEqualTo(ResponseState.REPLAYED);
         assertThat(result.isAcquired()).isFalse();
         verify(eventListener).onConflict();
         verify(repository, never()).find(any());
@@ -369,7 +370,7 @@ class DefaultNonBlockingOperationManagerUnitTest {
                 KEY, "raw-result", OperationStatus.PROCESSED, TTL.toMillis(), LOCK_TOKEN, OperationStatus.IN_PROCESS);
         assertThat(result.getStatus()).isEqualTo(OperationStatus.PROCESSED);
         assertThat(result.getResult()).isEqualTo("result");
-        assertThat(result.shouldRecordResponse()).isTrue();
+        assertThat(result.getResponseState()).isEqualTo(ResponseState.TRANSIENT);
         assertThat(result.getLockToken()).isEqualTo(LOCK_TOKEN);
     }
 
@@ -452,7 +453,7 @@ class DefaultNonBlockingOperationManagerUnitTest {
     }
 
     private static NonBlockingOperationDetail running() {
-        return new DefaultNonBlockingOperationDetail(true, LOCK_TOKEN, KEY, OperationStatus.IN_PROCESS, null, true);
+        return new DefaultNonBlockingOperationDetail(true, LOCK_TOKEN, KEY, OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT);
     }
 
     private static RawNonBlockingOperation row(OperationStatus status, String result, Long remainingMillis) {

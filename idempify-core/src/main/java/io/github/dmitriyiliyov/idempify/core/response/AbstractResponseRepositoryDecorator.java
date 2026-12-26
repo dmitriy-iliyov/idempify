@@ -1,7 +1,10 @@
 package io.github.dmitriyiliyov.idempify.core.response;
 
+import io.github.dmitriyiliyov.idempify.core.OperationStatus;
+
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 public abstract class AbstractResponseRepositoryDecorator implements ResponseRepository {
@@ -13,8 +16,15 @@ public abstract class AbstractResponseRepositoryDecorator implements ResponseRep
     }
 
     @Override
-    public RawResponseContainer save(UUID idempotencyKey, String response) {
-        return delegate.save(idempotencyKey, response);
+    public RawResponseContainer save(UUID idempotencyKey, String exceptionClassName, String response,
+                                     Set<OperationStatus> onStatuses) {
+        return delegate.save(idempotencyKey, exceptionClassName, response, onStatuses);
+    }
+
+    @Override
+    public RawResponseContainer saveIfAbsent(UUID idempotencyKey, String exceptionClassName, String response,
+                                             Set<OperationStatus> onStatuses) {
+        return delegate.saveIfAbsent(idempotencyKey, exceptionClassName, response, onStatuses);
     }
 
     @Override

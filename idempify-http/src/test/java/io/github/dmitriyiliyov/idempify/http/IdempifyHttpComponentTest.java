@@ -11,10 +11,7 @@ import io.github.dmitriyiliyov.idempify.core.fingerprint.ThrowingEmptyBodyFallba
 import io.github.dmitriyiliyov.idempify.core.request.RequestContext;
 import io.github.dmitriyiliyov.idempify.core.request.RequestContextProvider;
 import io.github.dmitriyiliyov.idempify.core.request.RequestType;
-import io.github.dmitriyiliyov.idempify.core.response.DefaultResponseContainer;
-import io.github.dmitriyiliyov.idempify.core.response.Response;
-import io.github.dmitriyiliyov.idempify.core.response.ResponseContainer;
-import io.github.dmitriyiliyov.idempify.core.response.ResponseManager;
+import io.github.dmitriyiliyov.idempify.core.response.*;
 import jakarta.servlet.Filter;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.http.HttpServletRequest;
@@ -36,10 +33,7 @@ import org.springframework.lang.NonNull;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.method.HandlerMethod;
@@ -53,14 +47,12 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.servlet.view.json.MappingJackson2JsonView;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.UUID;
+import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -393,15 +385,86 @@ class IdempifyHttpComponentTest {
     }
 
     @Test
-    @DisplayName("CT request when the core replays a recorded operation should not copy that answer onto the record")
-    void request_whenCoreReplaysRecordedOperation_shouldNotCopyThatAnswerOntoRecord() throws Exception {
+    @DisplayName("CT request when the operation's failure is kept should record its answer and replay it without reaching the handler")
+    void request_whenFailureOfOperationIsKept_shouldRecordItsAnswerAndReplayItWithoutReachingHandler() throws Exception {
+        // given
+        responseManager.keepFailure(KEY, PaymentDeclinedException.class);
+        mockMvc.perform(post("/payments/declined").header(HEADER_NAME, KEY.toString()))
+                .andExpect(status().isPaymentRequired());
+
+        // when
+        mockMvc.perform(post("/payments/declined").header(HEADER_NAME, KEY.toString()))
+                .andExpect(status().isPaymentRequired())
+                .andExpect(content().string("declined"));
+
+        // then
+        assertThat(controller.declinedCalls).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("CT request when the kept failure lost its answer should fill the record from the replay and serve the next repeat from it")
+    void request_whenKeptFailureLostItsAnswer_shouldFillRecordFromReplayAndServeNextRepeatFromIt() throws Exception {
+        // given
+        responseManager.keepFailure(KEY, PaymentDeclinedException.class);
+        mockMvc.perform(post("/payments/declined").header(HEADER_NAME, KEY.toString()));
+        responseManager.storage.remove(KEY);
+        mockMvc.perform(post("/payments/declined").header(HEADER_NAME, KEY.toString()))
+                .andExpect(status().isPaymentRequired());
+
+        // when
+        mockMvc.perform(post("/payments/declined").header(HEADER_NAME, KEY.toString()))
+                .andExpect(status().isPaymentRequired())
+                .andExpect(content().string("declined"));
+
+        // then
+        assertThat(controller.declinedCalls).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("CT request when the kept failure is an Error the servlet wraps should record its answer all the same")
+    void request_whenKeptFailureIsErrorServletWraps_shouldRecordItsAnswerAllTheSame() throws Exception {
+        // given
+        responseManager.keepFailure(KEY, AssertionError.class);
+
+        // when
+        mockMvc.perform(post("/payments/failing-with-error").header(HEADER_NAME, KEY.toString()))
+                .andExpect(status().isInternalServerError());
+
+        // then
+        assertThat(responseManager.storage).containsOnlyKeys(KEY);
+        assertThat(responseManager.storage.get(KEY).getStatus()).isEqualTo(500);
+        assertThat(responseManager.storage.get(KEY).getBody()).asString(StandardCharsets.UTF_8).isEqualTo("broken");
+    }
+
+    @Test
+    @DisplayName("CT request when a view answers the kept failure should record what it rendered")
+    void request_whenViewAnswersKeptFailure_shouldRecordWhatItRendered() throws Exception {
+        // given
+        responseManager.keepFailure(KEY, ViewAnsweredFailure.class);
+
+        // when
+        mockMvc.perform(post("/payments/failing-into-view").header(HEADER_NAME, KEY.toString()))
+                .andExpect(status().isServiceUnavailable());
+
+        // then
+        assertThat(responseManager.storage).containsOnlyKeys(KEY);
+        assertThat(responseManager.storage.get(KEY).getStatus()).isEqualTo(503);
+        assertThat(responseManager.storage.get(KEY).getBody()).asString(StandardCharsets.UTF_8)
+                .contains(ViewRenderingExceptionResolver.ERROR);
+    }
+
+    @Test
+    @DisplayName("CT request when the core replays an operation whose record has no response should write that answer onto the record")
+    void request_whenCoreReplaysOperationWhoseRecordHasNoResponse_shouldWriteThatAnswerOntoRecord() throws Exception {
         // when
         mockMvc.perform(post("/payments/replayed").header(HEADER_NAME, KEY.toString()))
                 .andExpect(status().isOk())
                 .andExpect(content().string("replayed"));
 
         // then
-        assertThat(responseManager.storage).isEmpty();
+        assertThat(responseManager.storage).containsOnlyKeys(KEY);
+        assertThat(responseManager.storage.get(KEY).getStatus()).isEqualTo(200);
+        assertThat(responseManager.storage.get(KEY).getBody()).asString(StandardCharsets.UTF_8).isEqualTo("replayed");
     }
 
     @Test
@@ -554,11 +617,11 @@ class IdempifyHttpComponentTest {
     @EnableWebMvc
     static class WebMvcConfiguration implements WebMvcConfigurer {
 
-        private final ObjectProvider<OperationStateChannel> channel;
+        private final ObjectProvider<ResponseStateChannel> channel;
         private final ObjectProvider<RequestContextProvider> contextProvider;
         private final ObjectProvider<RecordingResponseManager> responseManager;
 
-        WebMvcConfiguration(ObjectProvider<OperationStateChannel> channel,
+        WebMvcConfiguration(ObjectProvider<ResponseStateChannel> channel,
                             ObjectProvider<RequestContextProvider> contextProvider,
                             ObjectProvider<RecordingResponseManager> responseManager) {
             this.channel = channel;
@@ -622,16 +685,17 @@ class IdempifyHttpComponentTest {
         int orderPayCalls;
         int rejectedCalls;
         int conflictingCalls;
+        int declinedCalls;
         int expressionKeyedCalls;
         int keyedCalls;
         UUID lastIdempotencyKey;
         String lastPayBody;
         RequestContext lastRefundContext;
 
-        private final ObjectProvider<OperationStateChannel> channel;
+        private final ObjectProvider<ResponseStateChannel> channel;
         private final ObjectProvider<RequestContextProvider> contextProvider;
 
-        PaymentController(ObjectProvider<OperationStateChannel> channel,
+        PaymentController(ObjectProvider<ResponseStateChannel> channel,
                           ObjectProvider<RequestContextProvider> contextProvider) {
             this.channel = channel;
             this.contextProvider = contextProvider;
@@ -686,7 +750,7 @@ class IdempifyHttpComponentTest {
         @Idempotent(headerName = HEADER_NAME)
         @PostMapping("/payments/failing-after-commit")
         public String failingAfterCommit() {
-            channel.getObject().publish(TestOperationState.of(true));
+            channel.getObject().publish(ResponseState.TRANSIENT);
             throw new IllegalStateException("failure after the operation was recorded");
         }
 
@@ -697,7 +761,7 @@ class IdempifyHttpComponentTest {
         @Idempotent(headerName = HEADER_NAME)
         @PostMapping("/payments/conflicting-after-commit")
         public String conflictingAfterCommit() {
-            channel.getObject().publish(TestOperationState.of(true));
+            channel.getObject().publish(ResponseState.TRANSIENT);
             throw new OperationInProgressException("another request is already processing this key");
         }
 
@@ -709,7 +773,7 @@ class IdempifyHttpComponentTest {
         @Idempotent(headerName = HEADER_NAME)
         @PostMapping(SWALLOWED_AFTER_COMMIT_PATH)
         public ModelAndView swallowedAfterCommit() {
-            channel.getObject().publish(TestOperationState.of(true));
+            channel.getObject().publish(ResponseState.TRANSIENT);
             return new ModelAndView(new UnrenderableView());
         }
 
@@ -720,7 +784,7 @@ class IdempifyHttpComponentTest {
         @Idempotent(headerName = HEADER_NAME)
         @PostMapping("/payments/failing-into-view")
         public String failingIntoView() {
-            channel.getObject().publish(TestOperationState.of(true));
+            channel.getObject().publish(ResponseState.TRANSIENT);
             throw new ViewAnsweredFailure();
         }
 
@@ -731,19 +795,48 @@ class IdempifyHttpComponentTest {
         @Idempotent(headerName = HEADER_NAME)
         @PostMapping("/payments/unrenderable")
         public UnrenderableReceipt unrenderable() {
-            channel.getObject().publish(TestOperationState.of(true));
+            channel.getObject().publish(ResponseState.TRANSIENT);
             return new UnrenderableReceipt();
         }
 
         /**
-         * Stands for the case the core answers from the repository: the operation was recorded by an earlier
-         * request, so what leaves the handler is a replay and not a result worth copying onto the record.
+         * Stands for the case the core answers from the repository: the operation was completed by an earlier
+         * request whose response never reached the record, so what leaves the handler is a replay.
          */
         @Idempotent(headerName = HEADER_NAME)
         @PostMapping("/payments/replayed")
         public String replayed() {
-            channel.getObject().publish(TestOperationState.of(false));
+            channel.getObject().publish(ResponseState.REPLAYED);
             return "replayed";
+        }
+
+        /**
+         * Stands for a failure the core keeps on the record: the first call leaves it there, every later one that
+         * gets this far is thrown it again.
+         */
+        @Idempotent(headerName = HEADER_NAME)
+        @PostMapping("/payments/declined")
+        public String declined() {
+            declinedCalls++;
+            channel.getObject().publish(declinedCalls == 1 ? ResponseState.TRANSIENT : ResponseState.REPLAYED);
+            throw new PaymentDeclinedException();
+        }
+
+        @Idempotent(headerName = HEADER_NAME)
+        @PostMapping("/payments/failing-with-error")
+        public String failingWithError() {
+            channel.getObject().publish(ResponseState.TRANSIENT);
+            throw new AssertionError("the business operation failed with an error");
+        }
+
+        @ExceptionHandler(PaymentDeclinedException.class)
+        public ResponseEntity<String> answerDeclined() {
+            return ResponseEntity.status(402).body("declined");
+        }
+
+        @ExceptionHandler(AssertionError.class)
+        public ResponseEntity<String> answerError() {
+            return ResponseEntity.status(500).body("broken");
         }
 
         @Idempotent(headerName = HEADER_NAME)
@@ -790,6 +883,12 @@ class IdempifyHttpComponentTest {
 
         public String getAmount() {
             throw new IllegalStateException("receipt cannot be rendered");
+        }
+    }
+
+    static class PaymentDeclinedException extends RuntimeException {
+        PaymentDeclinedException() {
+            super("card declined");
         }
     }
 
@@ -886,16 +985,16 @@ class IdempifyHttpComponentTest {
 
     /**
      * Stands in for the aspect and the operation manager of the core: it is their job to tell the module,
-     * through the {@code OperationStateChannel}, that the repository now holds a record of this operation.
+     * through the {@link ResponseStateChannel}, that the repository now holds a record of this operation.
      * Only what the filter reads back matters here, so the stand-in publishes on the same occasion the real
      * manager does - after the handler returned - and stays silent when it threw.
      */
     static class StubIdempotentCore implements HandlerInterceptor {
 
-        private final ObjectProvider<OperationStateChannel> channel;
+        private final ObjectProvider<ResponseStateChannel> channel;
         private final ObjectProvider<RecordingResponseManager> responseManager;
 
-        StubIdempotentCore(ObjectProvider<OperationStateChannel> channel,
+        StubIdempotentCore(ObjectProvider<ResponseStateChannel> channel,
                            ObjectProvider<RecordingResponseManager> responseManager) {
             this.channel = channel;
             this.responseManager = responseManager;
@@ -913,11 +1012,11 @@ class IdempifyHttpComponentTest {
             }
             claimWithFingerprint(request, handlerMethod);
 
-            OperationStateChannel operationStateChannel = channel.getObject();
-            OperationState alreadyPublished = operationStateChannel.consume();
-            operationStateChannel.publish(alreadyPublished != null
+            ResponseStateChannel responseStateChannel = channel.getObject();
+            ResponseState alreadyPublished = responseStateChannel.consume();
+            responseStateChannel.publish(alreadyPublished != null
                     ? alreadyPublished
-                    : TestOperationState.of(true));
+                    : ResponseState.TRANSIENT);
         }
 
         private void claimWithFingerprint(HttpServletRequest request, HandlerMethod handlerMethod) {
@@ -942,12 +1041,14 @@ class IdempifyHttpComponentTest {
     }
 
     /**
-     * Stands in for the core manager: the filter is what this test exercises, so the row behind it is a map.
+     * Stands in for the core manager: the filter is what this test exercises, so the row behind it is a map. Like
+     * the real store it refuses an answer whose failure is not the outcome the row keeps.
      */
     static class RecordingResponseManager implements ResponseManager {
 
         final Map<UUID, Response> storage = new ConcurrentHashMap<>();
         private final Map<UUID, String> fingerprints = new ConcurrentHashMap<>();
+        private final Map<UUID, String> keptFailures = new ConcurrentHashMap<>();
 
         /**
          * A real row carries the fingerprint the operation was claimed with, and the filter never supplies it -
@@ -955,6 +1056,13 @@ class IdempifyHttpComponentTest {
          */
         void recordClaimFingerprint(UUID idempotencyKey, String fingerprint) {
             fingerprints.put(idempotencyKey, fingerprint);
+        }
+
+        /**
+         * Puts the row into the state the core leaves it in when the operation failed and its failure is kept.
+         */
+        void keepFailure(UUID idempotencyKey, Class<? extends Throwable> failure) {
+            keptFailures.put(idempotencyKey, failure.getName());
         }
 
         @Override
@@ -966,8 +1074,23 @@ class IdempifyHttpComponentTest {
         }
 
         @Override
-        public void save(UUID idempotencyKey, Response response) {
+        public void save(UUID idempotencyKey, String exceptionClassName, Response response) {
+            requireSameOutcome(idempotencyKey, exceptionClassName);
             storage.put(idempotencyKey, response);
+        }
+
+        @Override
+        public void saveIfAbsent(UUID idempotencyKey, String exceptionClassName, Response response) {
+            requireSameOutcome(idempotencyKey, exceptionClassName);
+            storage.putIfAbsent(idempotencyKey, response);
+        }
+
+        private void requireSameOutcome(UUID idempotencyKey, String exceptionClassName) {
+            if (!Objects.equals(keptFailures.get(idempotencyKey), exceptionClassName)) {
+                throw new OperationStatusMismatchException(
+                        "Operation (idempotencyKey=%s) keeps another outcome".formatted(idempotencyKey)
+                );
+            }
         }
     }
 }

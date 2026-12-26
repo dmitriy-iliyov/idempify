@@ -3,6 +3,8 @@ package io.github.dmitriyiliyov.idempify.core;
 import io.github.dmitriyiliyov.idempify.core.config.ResponseConfig;
 import io.github.dmitriyiliyov.idempify.core.conflict.ConflictHandlerResultException;
 import io.github.dmitriyiliyov.idempify.core.conflict.OperationInProgressException;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseState;
+import io.github.dmitriyiliyov.idempify.core.response.ResponseStateChannel;
 import io.github.dmitriyiliyov.idempify.core.result.ResultType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -19,7 +21,6 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.*;
 
 /**
@@ -39,7 +40,7 @@ class ExternalNonBlockingIdempotentProcessorUnitTest {
     @Mock
     private NonBlockingOperationManager manager;
     @Mock
-    private OperationStateChannel stateChannel;
+    private ResponseStateChannel stateChannel;
     @Mock
     private IdempotencyEventListener eventListener;
 
@@ -87,8 +88,8 @@ class ExternalNonBlockingIdempotentProcessorUnitTest {
         // given
         OperationContext context = context(() -> "charged");
         OperationMetadata metadata = metadata(List.of());
-        NonBlockingOperationDetail completed = detail(OperationStatus.PROCESSED, true, "charged");
-        givenClaimed(context, metadata, detail(OperationStatus.IN_PROCESS, true, null));
+        NonBlockingOperationDetail completed = recordOf(OperationStatus.PROCESSED, "charged", ResponseState.TRANSIENT);
+        givenClaimed(context, metadata, recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT));
         when(manager.complete(any(), eq("charged"), eq(TTL))).thenReturn(completed);
 
         // when
@@ -96,7 +97,7 @@ class ExternalNonBlockingIdempotentProcessorUnitTest {
 
         // then
         assertThat(result).isEqualTo("charged");
-        verify(stateChannel).publish(argThat(OperationState::shouldRecordResponse));
+        verify(stateChannel).publish(ResponseState.TRANSIENT);
         verify(eventListener).onSuccess();
         verify(manager).unlock(KEY, LOCK_TOKEN);
     }
@@ -108,7 +109,7 @@ class ExternalNonBlockingIdempotentProcessorUnitTest {
         RecordingCallback callback = new RecordingCallback();
         OperationContext context = context(callback);
         OperationMetadata metadata = metadata(List.of());
-        NonBlockingOperationDetail replay = detail(OperationStatus.PROCESSED, false, "charged");
+        NonBlockingOperationDetail replay = recordOf(OperationStatus.PROCESSED, "charged", ResponseState.REPLAYED);
         givenClaimed(context, metadata, replay);
 
         // when
@@ -118,7 +119,7 @@ class ExternalNonBlockingIdempotentProcessorUnitTest {
         assertThat(result).isEqualTo("charged");
         assertThat(callback.calls).isZero();
         verify(manager, never()).complete(any(), any(), any());
-        verify(stateChannel).publish(argThat(state -> !state.shouldRecordResponse()));
+        verify(stateChannel).publish(ResponseState.REPLAYED);
         verify(eventListener).onDuplicate();
         verify(manager).unlock(KEY, LOCK_TOKEN);
     }
@@ -130,7 +131,8 @@ class ExternalNonBlockingIdempotentProcessorUnitTest {
         IllegalStateException kept = new IllegalStateException("card declined");
         OperationContext context = context(new RecordingCallback());
         OperationMetadata metadata = metadata(List.of());
-        givenClaimed(context, metadata, detail(OperationStatus.EXCEPTIONALLY_PROCESSED, false, kept));
+        givenClaimed(context, metadata,
+                recordOf(OperationStatus.EXCEPTIONALLY_PROCESSED, kept, ResponseState.REPLAYED));
 
         // when / then
         assertThatThrownBy(() -> tested.process(context, metadata)).isSameAs(kept);
@@ -149,7 +151,7 @@ class ExternalNonBlockingIdempotentProcessorUnitTest {
             throw failure;
         });
         OperationMetadata metadata = metadata(List.of());
-        givenClaimed(context, metadata, detail(OperationStatus.IN_PROCESS, true, null));
+        givenClaimed(context, metadata, recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT));
 
         // when / then
         assertThatThrownBy(() -> tested.process(context, metadata)).isSameAs(failure);
@@ -169,13 +171,13 @@ class ExternalNonBlockingIdempotentProcessorUnitTest {
             throw failure;
         });
         OperationMetadata metadata = metadata(List.of(IllegalStateException.class));
-        givenClaimed(context, metadata, detail(OperationStatus.IN_PROCESS, true, null));
+        givenClaimed(context, metadata, recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT));
 
         // when / then
         assertThatThrownBy(() -> tested.process(context, metadata)).isSameAs(failure);
         verify(manager).completeExceptionally(context, failure, TTL, LOCK_TOKEN);
         verify(manager, never()).rollback(any(), any());
-        verify(stateChannel).publish(argThat(OperationState::shouldRecordResponse));
+        verify(stateChannel).publish(ResponseState.TRANSIENT);
     }
 
     @Test
@@ -187,7 +189,7 @@ class ExternalNonBlockingIdempotentProcessorUnitTest {
             throw interruption;
         });
         OperationMetadata metadata = metadata(List.of());
-        givenClaimed(context, metadata, detail(OperationStatus.IN_PROCESS, true, null));
+        givenClaimed(context, metadata, recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT));
 
         // when / then
         assertThatThrownBy(() -> tested.process(context, metadata)).isSameAs(interruption);
@@ -208,7 +210,7 @@ class ExternalNonBlockingIdempotentProcessorUnitTest {
             throw failure;
         });
         OperationMetadata metadata = metadata(List.of());
-        givenClaimed(context, metadata, detail(OperationStatus.IN_PROCESS, true, null));
+        givenClaimed(context, metadata, recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT));
 
         // when / then
         assertThatThrownBy(() -> tested.process(context, metadata)).isSameAs(failure);
@@ -227,7 +229,7 @@ class ExternalNonBlockingIdempotentProcessorUnitTest {
             throw refusal;
         });
         OperationMetadata metadata = metadata(List.of());
-        givenClaimed(context, metadata, detail(OperationStatus.IN_PROCESS, true, null));
+        givenClaimed(context, metadata, recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT));
 
         // when / then
         assertThatThrownBy(() -> tested.process(context, metadata)).isSameAs(refusal);
@@ -246,7 +248,7 @@ class ExternalNonBlockingIdempotentProcessorUnitTest {
             throw new IllegalStateException("card declined");
         });
         OperationMetadata metadata = metadata(List.of(Throwable.class));
-        givenClaimed(context, metadata, detail(OperationStatus.IN_PROCESS, true, null));
+        givenClaimed(context, metadata, recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT));
 
         // when / then
         assertThatThrownBy(() -> tested.process(context, metadata)).isInstanceOf(IllegalStateException.class);
@@ -285,7 +287,7 @@ class ExternalNonBlockingIdempotentProcessorUnitTest {
 
         // when / then
         assertThatThrownBy(() -> tested.process(context, metadata)).isSameAs(failure);
-        verify(stateChannel).publish(argThat(state -> !state.shouldRecordResponse()));
+        verify(stateChannel).publish(ResponseState.ABSENT_DUE_TO_EXCEPTION);
     }
 
     @Test
@@ -306,7 +308,7 @@ class ExternalNonBlockingIdempotentProcessorUnitTest {
                 .hasMessageContaining(KEY.toString())
                 .hasCause(storeDown);
         assertThat(callback.calls).isZero();
-        verify(stateChannel).publish(argThat(state -> !state.shouldRecordResponse()));
+        verify(stateChannel).publish(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         verify(manager).unlock(KEY, LOCK_TOKEN);
         verify(eventListener, never()).onFailure(any());
     }
@@ -341,7 +343,7 @@ class ExternalNonBlockingIdempotentProcessorUnitTest {
             throw businessFailure;
         });
         OperationMetadata metadata = metadata(List.of(Throwable.class));
-        givenClaimed(context, metadata, detail(OperationStatus.IN_PROCESS, true, null));
+        givenClaimed(context, metadata, recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT));
         IllegalStateException storeDown = new IllegalStateException("store down");
         doThrow(storeDown).when(manager).completeExceptionally(any(), any(), any(), any());
 
@@ -352,7 +354,7 @@ class ExternalNonBlockingIdempotentProcessorUnitTest {
                 .hasCause(storeDown)
                 .satisfies(thrown -> assertThat(thrown.getSuppressed()).containsExactly(businessFailure));
         verify(eventListener, never()).onBusinessFailure();
-        verify(stateChannel).publish(argThat(state -> !state.shouldRecordResponse()));
+        verify(stateChannel).publish(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         verify(manager, never()).unlock(any(), any());
         verify(eventListener, never()).onFailure(any());
     }
@@ -381,13 +383,13 @@ class ExternalNonBlockingIdempotentProcessorUnitTest {
             throw new IllegalStateException("card declined");
         });
         OperationMetadata metadata = metadata(List.of(Throwable.class));
-        givenClaimed(context, metadata, detail(OperationStatus.IN_PROCESS, true, null));
+        givenClaimed(context, metadata, recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT));
         OutOfMemoryError error = new OutOfMemoryError("heap exhausted");
         doThrow(error).when(manager).completeExceptionally(any(), any(), any(), any());
 
         // when / then
         assertThatThrownBy(() -> tested.process(context, metadata)).isSameAs(error);
-        verify(stateChannel).publish(argThat(state -> !state.shouldRecordResponse()));
+        verify(stateChannel).publish(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         verify(manager, never()).unlock(any(), any());
     }
 
@@ -397,7 +399,7 @@ class ExternalNonBlockingIdempotentProcessorUnitTest {
         // given
         OperationContext context = context(() -> "charged");
         OperationMetadata metadata = metadata(List.of());
-        givenClaimed(context, metadata, detail(OperationStatus.IN_PROCESS, true, null));
+        givenClaimed(context, metadata, recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT));
         IllegalStateException storeDown = new IllegalStateException("store down");
         when(manager.complete(any(), eq("charged"), eq(TTL))).thenThrow(storeDown);
 
@@ -406,7 +408,7 @@ class ExternalNonBlockingIdempotentProcessorUnitTest {
                 .isExactlyInstanceOf(ResultNotRecordedException.class)
                 .hasCause(storeDown);
         verify(eventListener, never()).onSuccess();
-        verify(stateChannel).publish(argThat(state -> !state.shouldRecordResponse()));
+        verify(stateChannel).publish(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         verify(manager, never()).unlock(any(), any());
         verify(eventListener, never()).onFailure(any());
     }
@@ -417,15 +419,80 @@ class ExternalNonBlockingIdempotentProcessorUnitTest {
         // given
         OperationContext context = context(() -> "charged");
         OperationMetadata metadata = metadata(List.of());
-        givenClaimed(context, metadata, detail(OperationStatus.IN_PROCESS, true, null));
+        givenClaimed(context, metadata, recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT));
         OutOfMemoryError error = new OutOfMemoryError("heap exhausted");
         when(manager.complete(any(), eq("charged"), eq(TTL))).thenThrow(error);
 
         // when / then
         assertThatThrownBy(() -> tested.process(context, metadata)).isSameAs(error);
-        verify(stateChannel).publish(argThat(state -> !state.shouldRecordResponse()));
+        verify(stateChannel).publish(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         verify(manager, never()).unlock(any(), any());
         verify(eventListener, never()).onFailure(any());
+    }
+
+    @Test
+    @DisplayName("UT process() when the key kept a failure but its record holds none should fail as before the operation ran and run nothing")
+    void process_whenKeyKeptFailureButItsRecordHoldsNone_shouldFailAsBeforeRunAndRunNothing() {
+        // given
+        RecordingCallback callback = new RecordingCallback();
+        OperationContext context = context(callback);
+        OperationMetadata metadata = metadata(List.of());
+        givenClaimed(context, metadata,
+                recordOf(OperationStatus.EXCEPTIONALLY_PROCESSED, null, ResponseState.REPLAYED));
+
+        // when / then
+        assertThatThrownBy(() -> tested.process(context, metadata))
+                .isExactlyInstanceOf(EarlyFailureException.class)
+                .hasMessageContaining(KEY.toString());
+        assertThat(callback.calls).isZero();
+        verify(manager, never()).rollback(any(), any());
+        verify(manager, never()).completeExceptionally(any(), any(), any(), any());
+        verify(manager).unlock(KEY, LOCK_TOKEN);
+    }
+
+    @Test
+    @DisplayName("UT process() when the key kept a failure but its record holds no throwable should fail as before the operation ran and run nothing")
+    void process_whenKeyKeptFailureButItsRecordHoldsNoThrowable_shouldFailAsBeforeRunAndRunNothing() {
+        // given
+        RecordingCallback callback = new RecordingCallback();
+        OperationContext context = context(callback);
+        OperationMetadata metadata = metadata(List.of());
+        givenClaimed(context, metadata,
+                recordOf(OperationStatus.EXCEPTIONALLY_PROCESSED, "declined", ResponseState.REPLAYED));
+
+        // when / then
+        assertThatThrownBy(() -> tested.process(context, metadata))
+                .isExactlyInstanceOf(EarlyFailureException.class)
+                .hasMessageContaining(KEY.toString());
+        assertThat(callback.calls).isZero();
+        verify(manager, never()).rollback(any(), any());
+        verify(manager, never()).completeExceptionally(any(), any(), any(), any());
+        verify(manager).unlock(KEY, LOCK_TOKEN);
+    }
+
+    @Test
+    @DisplayName("UT process() when recordFor cannot be read after the operation failed should say the failure was not recorded and keep the claim")
+    void process_whenRecordForCannotBeReadAfterOperationFailed_shouldSayFailureWasNotRecordedAndKeepClaim() {
+        // given
+        IllegalStateException businessFailure = new IllegalStateException("card declined");
+        OperationContext context = context(() -> {
+            throw businessFailure;
+        });
+        OperationMetadata metadata = TestOperationMetadata.builder()
+                .processorType(ProcessorType.EXTERNAL_NON_BLOCKING)
+                .ttl(TTL)
+                .responseCacheConfig(null)
+                .build();
+        givenClaimed(context, metadata, recordOf(OperationStatus.IN_PROCESS, null, ResponseState.TRANSIENT));
+
+        // when / then
+        assertThatThrownBy(() -> tested.process(context, metadata))
+                .isExactlyInstanceOf(FailureNotRecordedException.class)
+                .hasMessageContaining(KEY.toString())
+                .satisfies(thrown -> assertThat(thrown.getSuppressed()).containsExactly(businessFailure));
+        verify(manager, never()).rollback(any(), any());
+        verify(manager, never()).completeExceptionally(any(), any(), any(), any());
+        verify(manager, never()).unlock(any(), any());
     }
 
     private void givenClaimed(OperationContext context, OperationMetadata metadata, NonBlockingOperationDetail detail) {
@@ -447,10 +514,10 @@ class ExternalNonBlockingIdempotentProcessorUnitTest {
                 .build();
     }
 
-    private static NonBlockingOperationDetail detail(OperationStatus status,
-                                                     boolean shouldRecordResponse,
-                                                     Object result) {
-        return new DefaultNonBlockingOperationDetail(true, LOCK_TOKEN, KEY, status, result, shouldRecordResponse);
+    private static NonBlockingOperationDetail recordOf(OperationStatus status,
+                                                       Object result,
+                                                       ResponseState responseState) {
+        return new DefaultNonBlockingOperationDetail(true, LOCK_TOKEN, KEY, status, result, responseState);
     }
 
     private static final class RecordingCallback implements BusinessOperationCallback {

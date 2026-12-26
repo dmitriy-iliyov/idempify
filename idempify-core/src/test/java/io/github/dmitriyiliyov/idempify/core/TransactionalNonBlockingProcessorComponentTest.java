@@ -1,5 +1,6 @@
 package io.github.dmitriyiliyov.idempify.core;
 
+import io.github.dmitriyiliyov.idempify.core.response.ResponseState;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.TransactionSystemException;
@@ -135,7 +136,7 @@ class TransactionalNonBlockingProcessorComponentTest extends AbstractNonBlocking
             assertThat(row.status()).isEqualTo(OperationStatus.IN_PROCESS);
             assertThat(row.lockToken()).isNull();
         });
-        assertThat(channel.consume().shouldRecordResponse()).isFalse();
+        assertThat(channel.consume()).isEqualTo(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         assertThat(eventListener.successes).isZero();
 
         assertThat(call(KEY, metadata().build(), operation)).isEqualTo("charged");
@@ -160,7 +161,7 @@ class TransactionalNonBlockingProcessorComponentTest extends AbstractNonBlocking
             assertThat(row.status()).isEqualTo(OperationStatus.IN_PROCESS);
             assertThat(row.lockToken()).isNull();
         });
-        assertThat(channel.consume().shouldRecordResponse()).isFalse();
+        assertThat(channel.consume()).isEqualTo(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         assertThat(eventListener.failures).containsExactly(FailureType.FAILED_BEFORE_RUN);
     }
 
@@ -199,7 +200,7 @@ class TransactionalNonBlockingProcessorComponentTest extends AbstractNonBlocking
             assertThat(row.status()).isEqualTo(OperationStatus.IN_PROCESS);
             assertThat(row.lockToken()).isNull();
         });
-        assertThat(channel.consume().shouldRecordResponse()).isFalse();
+        assertThat(channel.consume()).isEqualTo(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         assertThat(eventListener.exceptions).isZero();
         assertThat(eventListener.exceptionallySuccesses).isZero();
         assertThat(eventListener.failures).containsExactly(FailureType.OUTCOME_NOT_RECORDED);
@@ -219,7 +220,7 @@ class TransactionalNonBlockingProcessorComponentTest extends AbstractNonBlocking
                 .hasCause(storeDown);
 
         assertThat(repository.row(KEY).orElseThrow().lockToken()).isNull();
-        assertThat(channel.consume().shouldRecordResponse()).isFalse();
+        assertThat(channel.consume()).isEqualTo(ResponseState.ABSENT_DUE_TO_EXCEPTION);
         assertThat(eventListener.exceptions).isZero();
         assertThat(eventListener.failures).containsExactly(FailureType.OUTCOME_NOT_RECORDED);
     }

@@ -2,8 +2,6 @@ package io.github.dmitriyiliyov.idempify.core.conflict;
 
 import io.github.dmitriyiliyov.idempify.core.*;
 import io.github.dmitriyiliyov.idempify.core.config.WaitConflictHandlerConfig;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -14,7 +12,6 @@ import java.util.UUID;
 
 public class WaitConflictHandler implements ConflictHandler {
 
-    private static final Logger log = LoggerFactory.getLogger(WaitConflictHandler.class);
     private final WaitConflictHandlerConfig config;
     private final NonBlockingOperationRepository repository;
     private final OperationDeserializer<RawNonBlockingOperation, NonBlockingOperation> deserialize;
@@ -92,7 +89,6 @@ public class WaitConflictHandler implements ConflictHandler {
             Thread.sleep(timeToSleep);
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
-            log.error("Interrupted while waiting for operation (idempotencyKey={}) to complete", key);
             throw new WaitInterruptedException(key, ie);
         }
     }
